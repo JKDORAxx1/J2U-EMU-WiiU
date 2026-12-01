@@ -2,7 +2,7 @@
 
 Emulador de juegos J2ME (Java ME) para la Nintendo Wii U.
 
-**Versión:** 1.3.5 · **Autor:** JK DORA / Luis Rojas
+**Autor:** JK DORA / Luis Rojas
 
 ---
 
