@@ -1,0 +1,5 @@
+Manifest-Version: 1.0
+MIDlet-Name: Prueba pausa
+MIDlet-Vendor: Yo
+MIDlet-Version: 1.0
+MIDlet-1: Prueba pausa, /icon.png, Notif

@@ -1,0 +1,24 @@
+# Salida de compilación (devkitPro / devkitPPC)
+build/
+*.o
+*.d
+*.elf
+*.rpx
+*.wuhb
+
+# Compilación de la JRE de J2ME
+jre/build/
+jre/out/
+*.class
+
+# Archivos de tests compilados en el PC
+tests/**/*.class
+tests/**/a.out
+tests/**/*.exe
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
