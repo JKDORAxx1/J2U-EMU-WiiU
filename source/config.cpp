@@ -258,7 +258,7 @@ static std::string touchMapText(const GameConfig &c) {
 static std::string gamePath(const std::string &id) { return std::string(J2ME_BASE) + "/config/" + id + ".cfg"; }
 
 // Si el juego aún no tiene ajustes, deduce la resolución de un "480x800" / "240x320" en el nombre del JAR.
-static void resolutionFromName(const std::string &id, GameConfig &c) {
+static bool resolutionFromName(const std::string &id, GameConfig &c) {
     for (size_t i = 0; i < id.size(); ++i) {
         if (!isdigit((unsigned char)id[i]) || (i > 0 && isdigit((unsigned char)id[i - 1]))) continue;
         int w = 0, h = 0, n = 0;
@@ -266,14 +266,40 @@ static void resolutionFromName(const std::string &id, GameConfig &c) {
             size_t e = i + n;
             if (e < id.size() && isdigit((unsigned char)id[e])) continue;
             c.screenWidth = w; c.screenHeight = h; c.landscape = w > h;
-            return;
+            return true;
         }
     }
+    return false;
 }
 
-bool loadGameConfig(const std::string &id, GameConfig &c) {
+// Juegos que no funcionan con la resolución vertical de siempre (primer arranque, sin ajustes guardados):
+// Need for Speed Undercover "Velocity" (versión N97) solo se dibuja en horizontal y muestra "Please rotate the screen" en vertical.
+struct KnownRes { const char *midletClass; int w, h; };
+static const KnownRes kKnownRes[] = {
+    {"com.ea.nfsmw2.MonkeyApp", 640, 360},
+};
+// Pistas en el nombre del archivo para móviles de pantalla horizontal (p. ej. "..._n97_...").
+static bool deviceHintFromName(const std::string &id, GameConfig &c) {
+    std::string low; for (char ch : id) low += (char)tolower((unsigned char)ch);
+    size_t p = low.find("n97");
+    if (p == std::string::npos) return false;
+    bool before = p == 0 || !isalnum((unsigned char)low[p - 1]), after = p + 3 >= low.size() || !isalnum((unsigned char)low[p + 3]);
+    if (!before || !after) return false;                   // "n97" suelto, no dentro de otra palabra ("gran97x")
+    c.screenWidth = 640; c.screenHeight = 360; c.landscape = true;
+    return true;
+}
+
+bool loadGameConfig(const std::string &id, GameConfig &c, const std::string &midletClass) {
     KV m = readKV(gamePath(id));
-    if (m.empty()) { resolutionFromName(id, c); return false; }
+    if (m.empty()) {
+        // 1.º un "480x800" en el nombre, 2.º la tabla de juegos conocidos, 3.º pistas del nombre del archivo
+        if (!resolutionFromName(id, c)) {
+            bool found = false;
+            for (const KnownRes &k : kKnownRes) if (!midletClass.empty() && midletClass == k.midletClass) { c.screenWidth = k.w; c.screenHeight = k.h; c.landscape = k.w > k.h; found = true; break; }
+            if (!found) deviceHintFromName(id, c);
+        }
+        return false;
+    }
     c.screenWidth = gi(m, "screenWidth", c.screenWidth);
     c.screenHeight = gi(m, "screenHeight", c.screenHeight);
     c.landscape = gi(m, "landscape", c.screenWidth > c.screenHeight);
@@ -294,6 +320,8 @@ bool loadGameConfig(const std::string &id, GameConfig &c) {
     c.backgroundColor = gi(m, "backgroundColor", c.backgroundColor);
     c.volume = gi(m, "volume", c.volume);
     c.notifyPause = gi(m, "notifyPause", c.notifyPause);
+    c.midletIndex = gi(m, "midlet", c.midletIndex);
+    if (c.midletIndex < 0 || c.midletIndex > 31) c.midletIndex = 0;
     if (c.volume < 0 || c.volume > 100) c.volume = 100;
     loadKeyMap(m, c.keymap);
     loadTouchMap(m, c);
@@ -307,10 +335,10 @@ bool saveGameConfig(const std::string &id, const GameConfig &c) {
     char buf[768];
     snprintf(buf, sizeof buf, "screenWidth=%d\nscreenHeight=%d\nscaleMode=%d\nkeepAspect=%d\nfilter=%d\ntarget=%d\n"
                "tvZoom=%d\npadZoom=%d\nshowFps=%d\nfpsLimit2=%d\nfontSmall=%d\nfontMedium=%d\nfontLarge=%d\n"
-               "fontAA=%d\ntouchInput=%d\nbackgroundColor=%d\nvolume=%d\nlandscape=%d\nrotation=%d\nnotifyPause=%d\n",
+               "fontAA=%d\ntouchInput=%d\nbackgroundColor=%d\nvolume=%d\nlandscape=%d\nrotation=%d\nnotifyPause=%d\nmidlet=%d\n",
             c.screenWidth, c.screenHeight, c.scaleMode, c.keepAspect, c.filter, c.target, c.tvZoom, c.padZoom,
             c.showFps, c.fpsLimit, c.fontSmall, c.fontMedium, c.fontLarge, c.fontAA, c.touchInput, c.backgroundColor,
-            c.volume, c.landscape, c.rotation, c.notifyPause);
+            c.volume, c.landscape, c.rotation, c.notifyPause, c.midletIndex);
     return writeIfChanged(gamePath(id), std::string(buf) + keyMapText(c.keymap) + touchMapText(c));
 }
 
@@ -333,12 +361,16 @@ bool loadGlobalConfig(GlobalConfig &c) {
     // Se quitó el tema "Nintendo Switch" (antes índice 1): los ajustes antiguos (sin "themeV") se renumeran.
     if (!m.count("themeV")) { if (c.theme == 1) c.theme = 0; else if (c.theme > 1) c.theme -= 1; }
     if (c.theme < 0 || c.theme > 2) c.theme = 0;
+    c.lang = gi(m, "lang", c.lang);
+    if (c.lang < 0 || c.lang > 1) c.lang = 0;
+    c.ftpPort = gi(m, "ftpPort", c.ftpPort);
+    if (c.ftpPort < 0 || c.ftpPort > 65535) c.ftpPort = 0;
     loadKeyMap(m, c.keymap);
     return true;
 }
 
 bool saveGlobalConfig(const GlobalConfig &c) {
-    char buf[200];
-    snprintf(buf, sizeof buf, "showHints=%d\ntheme=%d\nthemeV=2\nnavSound=%d\naudioFollow=%d\n", c.showHints, c.theme, c.navSound ? 1 : 0, c.audioFollow ? 1 : 0);
+    char buf[240];
+    snprintf(buf, sizeof buf, "showHints=%d\ntheme=%d\nthemeV=2\nnavSound=%d\naudioFollow=%d\nlang=%d\nftpPort=%d\n", c.showHints, c.theme, c.navSound ? 1 : 0, c.audioFollow ? 1 : 0, c.lang, c.ftpPort);
     return writeIfChanged(std::string(J2ME_BASE) + "/config/global.cfg", std::string(buf) + keyMapText(c.keymap));
 }

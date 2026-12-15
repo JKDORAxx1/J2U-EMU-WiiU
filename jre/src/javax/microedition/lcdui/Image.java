@@ -50,8 +50,8 @@ public class Image {
     if (w <= 0 || h <= 0) throw new IllegalArgumentException();
     if (rgb.length < w * h) throw new ArrayIndexOutOfBoundsException();
     Image i = new Image(w, h, false);
-    if (alpha) System.arraycopy(rgb, 0, i.data, 0, w * h);
-    else for (int k = 0; k < w * h; k++) i.data[k] = rgb[k] | 0xFF000000;
+    System.arraycopy(rgb, 0, i.data, 0, w * h);
+    if (!alpha) opaque0(i.data, w * h);
     return i;
   }
   public Graphics getGraphics() { if (!mutable) throw new IllegalStateException(); return new Graphics(this); }
@@ -62,6 +62,7 @@ public class Image {
     if (x < 0 || y < 0 || ww < 0 || hh < 0 || x + ww > w || y + hh > h) throw new IllegalArgumentException();
     for (int j = 0; j < hh; j++) System.arraycopy(data, (y + j) * w + x, rgb, off + j * scan, ww);
   }
+  static native void opaque0(int[] px, int n);
   private static native int[] decode0(byte[] b);
   private static native int[] loadRes0(String name);
 }

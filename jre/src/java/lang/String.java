@@ -117,7 +117,9 @@ public final class String {
   public boolean isEmpty() { return value.length == 0; }
   public char[] toCharArray() { char[] r = new char[value.length]; System.arraycopy(value, 0, r, 0, value.length); return r; }
   public void getChars(int sb, int se, char[] dst, int db) { System.arraycopy(value, sb, dst, db, se - sb); }
-  public byte[] getBytes() { try { return getBytes("UTF-8"); } catch (UnsupportedEncodingException e) { return null; } }
+  // 1.4.6: codificación por defecto ISO-8859-1 (como los móviles y como el constructor String(byte[])): 1 byte por carácter; con UTF-8 los juegos que recorren
+  // getBytes() con charAt() (Atrapapalabra) se salían del texto al haber tildes.
+  public byte[] getBytes() { try { return getBytes("ISO-8859-1"); } catch (UnsupportedEncodingException e) { return null; } }
   public byte[] getBytes(String enc) throws UnsupportedEncodingException {
     boolean utf8 = isUtf8(enc);
     int n = 0;

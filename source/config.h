@@ -65,6 +65,7 @@ struct GameConfig {
     bool touchInput = true;       // pantalla táctil del GamePad como puntero
     int backgroundColor = 0x000000;
     int volume = 100;             // volumen del audio (0..100)
+    int midletIndex = 0;          // qué MIDlet del JAR se ejecuta (0 = MIDlet-1); solo importa en paquetes con varios juegos
     bool notifyPause = false;     // avisar al juego (hideNotify/showNotify) al abrir/cerrar el menú en juego (por defecto no)
     // Mapeo táctil virtual (por juego)
     bool tmOn = false;            // activo: las entradas asignadas dejan de enviar teclas y tocan la pantalla
@@ -82,11 +83,14 @@ struct GlobalConfig {
     bool audioFollow = true;      // el sonido sale solo por la pantalla elegida en "Mostrar en" (TV o GamePad)
     bool navSound = true;         // sonido al moverse por los menús y la biblioteca
     int theme = 0;                // índice del tema de color (0 = Wii U, 1 = Super Nintendo, 2 = Wii)
+    int lang = 0;                 // idioma de la interfaz: 0 = Español, 1 = English (ver i18n.h)
+    int ftpPort = 0;              // puerto del servidor FTP: 0 = automático (prueba 21, 2121 y 5000); otro valor = solo ese puerto
     KeyMap keymap;                // mapeo predeterminado para los juegos sin mapeo propio
 };
 
 std::string cfgBaseDir();
-bool loadGameConfig(const std::string &id, GameConfig &c);
+// midletClass (opcional): clase principal del MIDlet-1; si el juego aún no tiene ajustes, sirve para elegir la resolución que necesita.
+bool loadGameConfig(const std::string &id, GameConfig &c, const std::string &midletClass = std::string());
 bool saveGameConfig(const std::string &id, const GameConfig &c);
 bool deleteGameConfig(const std::string &id);          // borra config/<id>.cfg (y olvida lo escrito para poder recrearlo)
 bool loadGlobalConfig(GlobalConfig &c);

@@ -5,6 +5,7 @@ public class Sprite3D extends Node {
     if (image == null) throw new NullPointerException();
     this.scaled = scaled; setImage(image); ap = appearance;
   }
+  public Object3D duplicate() { Sprite3D s = new Sprite3D(scaled, img, ap); s.cx = cx; s.cy = cy; s.cw = cw; s.ch = ch; copyNodeTo(s); return s; }
   public void setImage(Image2D i) { if (i == null) throw new NullPointerException(); img = i; cx = 0; cy = 0; cw = i.getWidth(); ch = i.getHeight(); }
   public Image2D getImage() { return img; }
   public void setAppearance(Appearance a) { ap = a; }

@@ -8,6 +8,19 @@
 #include <string>
 #include <time.h>
 #include <vector>
+// Solo para pruebas en PC: JPEG/GIF/BMP con stb_image (en la Wii U lo aporta SDL_image).
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_PNG
+#define STBI_NO_STDIO
+#include "stb_image.h"
+static bool stbDecode(const uint8_t *d, size_t n, int &w, int &h, std::vector<uint32_t> &px) {
+    int c; unsigned char *o = stbi_load_from_memory(d, (int)n, &w, &h, &c, 4);
+    if (!o) return false;
+    px.resize((size_t)w * h);
+    for (size_t i = 0; i < px.size(); ++i) px[i] = 0xFF000000u | (o[i * 4] << 16) | (o[i * 4 + 1] << 8) | o[i * 4 + 2];
+    stbi_image_free(o); return true;
+}
+
 int main(int argc, char **argv) {
     if (argc < 6) { fprintf(stderr, "uso\n"); return 2; }
     FILE *f = fopen(argv[1], "rb"); if (!f) return 2;
@@ -15,16 +28,21 @@ int main(int argc, char **argv) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) cldc.insert(cldc.end(), buf, buf + n);
     fclose(f);
     setCldcData(cldc.data(), cldc.size());
+    setExtraImageDecoder(stbDecode);
     ensureDirs();
     GameInfo g; if (!loadGameInfo(argv[2], g)) { fprintf(stderr, "jar?\n"); return 2; }
     GameConfig cfg;
     if (getenv("CAP")) cfg.fpsLimit = atoi(getenv("CAP"));
     if (getenv("NOTIFY_PAUSE")) cfg.notifyPause = true;       // comportamiento antiguo: avisar con hideNotify/showNotify
+    if (getenv("MIDLET")) cfg.midletIndex = atoi(getenv("MIDLET"));    // MIDlet-2, -3... del JAR (índice desde 0)
     if (getenv("RW")) cfg.screenWidth = atoi(getenv("RW"));
     if (getenv("RH")) cfg.screenHeight = atoi(getenv("RH"));
     Runtime *rt = createRuntime();
     if (!rt->start(g, cfg)) { fprintf(stderr, "start: %s\n", rt->status().c_str()); return 3; }
     int frames = atoi(argv[3]), every = atoi(argv[4]);
+    struct Pt { int x, y, frame; bool down; };
+    std::vector<Pt> pts;                                      // TOUCH="x,y@frame:1 x,y@frame:0": toques en la pantalla del juego
+    if (getenv("TOUCH")) { std::string t = getenv("TOUCH"); size_t i = 0; while (i < t.size()) { size_t e = t.find(' ', i); if (e == std::string::npos) e = t.size(); int x, y, fr, d; if (sscanf(t.substr(i, e - i).c_str(), "%d,%d@%d:%d", &x, &y, &fr, &d) == 4) pts.push_back({x, y, fr, d != 0}); i = e + 1; } }
     struct Ev { int key, frame; bool down; };
     std::vector<Ev> evs;
     for (int i = 6; i < argc; ++i) { int k, fr, d; if (sscanf(argv[i], "%d@%d:%d", &k, &fr, &d) == 3) evs.push_back({k, fr, d != 0}); }
@@ -42,6 +60,7 @@ int main(int argc, char **argv) {
     double accMs = 0, maxMs = 0;
     for (int fr = 0; fr < frames && !rt->finished(); ++fr) {
         for (auto &e : evs) if (e.frame == fr) rt->keyEvent(e.key, e.down);
+        for (auto &q : pts) if (q.frame == fr) rt->pointerEvent(q.x, q.y, q.down);
         // PAUSE_AT / RESUME_AT: imitan abrir y cerrar el menú en juego (+ y -) en esos fotogramas
         if (getenv("PAUSE_AT") && fr == atoi(getenv("PAUSE_AT"))) { fprintf(stderr, "[test] pause(true) en fotograma %d\n", fr); rt->pause(true); }
         if (getenv("RESUME_AT") && fr == atoi(getenv("RESUME_AT"))) { fprintf(stderr, "[test] pause(false) en fotograma %d\n", fr); rt->pause(false); }

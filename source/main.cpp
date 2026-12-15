@@ -26,6 +26,7 @@
 #include "axout.h"
 #include "config.h"
 #include "ftp_server.h"
+#include "i18n.h"
 #include "library.h"
 #include "runtime.h"
 #include "touchmap.h"
@@ -314,7 +315,7 @@ static void addPad(int deviceIndex) {
     gPadKind[id] = detectKind(c);
     ++gPadsSeen;
     const char *nm = SDL_GameControllerName(c);
-    gToastPending = std::string("Mando: ") + (nm ? nm : "?") + (gPadKind[id] == PAD_GAMEPAD ? "  (perfil GamePad)" : "  (perfil Mando Pro)");
+    gToastPending = T("Mando: ") + (nm ? nm : "?") + T(gPadKind[id] == PAD_GAMEPAD ? "  (perfil GamePad)" : "  (perfil Mando Pro)");
 }
 
 static void removePad(SDL_JoystickID id) {
@@ -484,7 +485,13 @@ static void menuNav(Menu &m, Btn b) {
     }
 }
 
-static void drawMenu(Menu &m) {
+// Opacidad del panel del menú en juego (0 = invisible, 255 = sólido). Con 200 el juego se adivina detrás sin que el texto pierda legibilidad.
+// Los demás menús (biblioteca, emulador...) siguen opacos. Para cambiar cuánto se transparenta, basta con tocar este número.
+static const int kInGamePanelAlpha = 200;
+static const int kInGameTileAlpha = 225;      // fila seleccionada
+
+// panelAlpha < 0: opaco como siempre (color del tema); >= 0: panel y fila seleccionada con esa opacidad (menú en juego).
+static void drawMenu(Menu &m, int panelAlpha = -1) {
     SDL_SetRenderDrawBlendMode(gRen, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(gRen, C_SCRIM.r, C_SCRIM.g, C_SCRIM.b, C_SCRIM.a);
     SDL_Rect all = {0, 0, SW, SH};
@@ -494,7 +501,9 @@ static void drawMenu(Menu &m) {
     int rows = std::min((int)m.items.size(), maxRows);
     int ph = headH + rows * rowH + 24, pw = m.width;
     int px = (SW - pw) / 2, py = (SH - ph) / 2;
-    fillRound(px, py, pw, ph, 18, C_PANEL);
+    SDL_Color panelCol = C_PANEL, tileCol = C_TILE;
+    if (panelAlpha >= 0) { panelCol.a = (Uint8)panelAlpha; tileCol.a = (Uint8)std::min(panelAlpha + 25, kInGameTileAlpha); }
+    fillRound(px, py, pw, ph, 18, panelCol);
     drawText(m.title, 34, C_TEXT, px + 32, py + 18);
     if (!m.subtitle.empty()) drawText(fitText(m.subtitle, 20, pw - 64), 20, C_DIM, px + 32, py + 62);
 
@@ -505,7 +514,7 @@ static void drawMenu(Menu &m) {
         if (idx >= (int)m.items.size()) break;
         int ry = py + headH + i * rowH;
         bool sel = idx == m.sel;
-        if (sel) fillRound(px + 14, ry, pw - 28, rowH - 6, 12, C_TILE);
+        if (sel) fillRound(px + 14, ry, pw - 28, rowH - 6, 12, tileCol);
         if (sel) { SDL_Rect bar = {px + 14, ry + 10, 5, rowH - 26}; setCol(C_ACCENT); SDL_RenderFillRect(gRen, &bar); }
         drawText(m.items[idx].label, 26, sel ? C_TEXT : C_DIM, px + 36, ry + 8);
         if (m.items[idx].value) {
@@ -558,7 +567,7 @@ static void toast(const std::string &s, uint32_t ms = 2200) { gToast = s; gToast
 static std::string ftpAddressText() {
     if (!ftpRunning()) return "-";
     std::string ip = ftpAddress(), port = std::to_string(ftpPort());
-    return ip.empty() ? "puerto " + port + " (IP: Ajustes de Internet)" : "ftp://" + ip + ":" + port;
+    return ip.empty() ? T("puerto ") + port + T(" (IP: Ajustes de Internet)") : "ftp://" + ip + ":" + port;
 }
 
 // Pausa/reanuda la VM al abrir/cerrar el menú en juego. Por defecto el juego NO se entera (sin hideNotify/showNotify):
@@ -578,9 +587,13 @@ static bool gScrollSnap = true;        // la próxima vez la lista salta a su si
 static int gIconBudget = 8;            // texturas de icono que se pueden crear en este fotograma
 
 static void reloadLibrary() {
+    // Las texturas se borran DESPUES de escanear, no antes: mientras se escanea, scanProgress redibuja la lista vieja (cuyos iconPng
+    // ya se liberaron) y iconFor guardaba "sin icono" para esos ids; al terminar, los juegos nuevos heredaban ese vacio y mostraban
+    // solo la letra hasta la siguiente recarga.
+    std::vector<GameInfo> fresh = scanGames(cfgBaseDir() + "/games", scanProgress);   // usa la caché: solo se abren los JAR nuevos o cambiados
     for (auto &kv : gIcons) if (kv.second) SDL_DestroyTexture(kv.second);
     gIcons.clear();
-    gGames = scanGames(cfgBaseDir() + "/games", scanProgress);   // usa la caché: solo se abren los JAR nuevos o cambiados
+    gGames = std::move(fresh);
     if (gSel >= (int)gGames.size()) gSel = std::max(0, (int)gGames.size() - 1);
     gScrollSnap = true;
 }
@@ -696,15 +709,15 @@ static void drawLibrary() {
     SDL_Rect top = {0, 0, SW, kLibTop};
     SDL_RenderFillRect(gRen, &top);
     drawLogo(24, 10, 64);
-    drawText("J2U Emulator", 40, C_ONTOP, 104, 18);
-    drawText(std::to_string(gGames.size()) + (gGames.size() == 1 ? " juego" : " juegos"), 22, C_ONTOP, SW - 44, 30, 2);
-    if (ftpRunning()) drawText("FTP activo  " + ftpAddressText(), 20, C_ONTOP, SW / 2 + 60, 33, 1);
+    drawText(T("J2U Emulator"), 40, C_ONTOP, 104, 18);
+    drawText(std::to_string(gGames.size()) + T(gGames.size() == 1 ? " juego" : " juegos"), 22, C_ONTOP, SW - 44, 30, 2);
+    if (ftpRunning()) drawText(T("FTP activo  ") + ftpAddressText(), 20, C_ONTOP, SW / 2 + 60, 33, 1);
 
     if (gGames.empty()) {
-        drawText("No hay juegos todavia", 38, C_TEXT, SW / 2, 270, 1);
-        drawText("Copia tus archivos .jar a:", 24, C_TEXT, SW / 2, 335, 1);
+        drawText(T("No hay juegos todavia"), 38, C_TEXT, SW / 2, 270, 1);
+        drawText(T("Copia tus archivos .jar a:"), 24, C_TEXT, SW / 2, 335, 1);
         drawText(cfgBaseDir() + "/games", 24, C_ACCENT, SW / 2, 372, 1);
-        drawText("y pulsa + > Recargar biblioteca", 24, C_TEXT, SW / 2, 420, 1);
+        drawText(T("y pulsa + > Recargar biblioteca"), 24, C_TEXT, SW / 2, 420, 1);
     } else {
         const LibLayout L = libLayout();
         const int n = (int)gGames.size();
@@ -740,10 +753,11 @@ static void drawLibrary() {
         fillRect(0, by, SW, 3, C_ACCENT);
         static const char *kKeys[3] = {"A", "X", "+"};
         static const char *kActs[3] = {"Opciones", "Jugar", "Menu del emulador"};
+        const std::string acts[3] = {T(kActs[0]), T(kActs[1]), T(kActs[2])};
         const int fs = 24, chipPad = 12, gapKeyText = 10, gapItems = 38;
         int widths[3], total = 0;
         for (int i = 0; i < 3; ++i) {
-            widths[i] = std::max(36, textSize(kKeys[i], fs).x + chipPad * 2) + gapKeyText + textSize(kActs[i], fs).x;
+            widths[i] = std::max(36, textSize(kKeys[i], fs).x + chipPad * 2) + gapKeyText + textSize(acts[i], fs).x;
             total += widths[i];
         }
         total += gapItems * 2;
@@ -752,7 +766,7 @@ static void drawLibrary() {
             const int chipW = std::max(36, textSize(kKeys[i], fs).x + chipPad * 2);
             fillRound(x, by + 9, chipW, 38, 10, C_ACCENT);
             drawText(kKeys[i], fs, SDL_Color{255, 255, 255, 255}, x + chipW / 2, by + 13, 1);
-            drawText(kActs[i], fs, C_TEXT, x + chipW + gapKeyText, by + 13);
+            drawText(acts[i], fs, C_TEXT, x + chipW + gapKeyText, by + 13);
             x += widths[i] + gapItems;
         }
     }
@@ -784,7 +798,7 @@ static void cycleResolution(GameConfig &c, int d) {
 static void toggleOrientation(GameConfig &c) { c.landscape = !c.landscape; std::swap(c.screenWidth, c.screenHeight); }
 
 static std::string orientationName(const GameConfig &c) {
-    return isLandscape(c) ? "Horizontal" : "Vertical";
+    return T(isLandscape(c) ? "Horizontal" : "Vertical");
 }
 
 static void stepSize(GameConfig &c, int &v, int d) {
@@ -801,32 +815,32 @@ static void applyResolution();
 
 static void addDisplayItems(Menu &m, bool live) {
     GameConfig &c = gCfg;
-    m.items.push_back({"Resolucion del juego", [&c] { return std::to_string(c.screenWidth) + "x" + std::to_string(c.screenHeight); },
+    m.items.push_back({T("Resolucion del juego"), [&c] { return std::to_string(c.screenWidth) + "x" + std::to_string(c.screenHeight); },
         [&c, live](int d) { cycleResolution(c, d); if (live) applyResolution(); }});
-    m.items.push_back({"Orientacion", [&c] { return orientationName(c); },
+    m.items.push_back({T("Orientacion"), [&c] { return orientationName(c); },
         [&c, live](int) { toggleOrientation(c); if (live) applyResolution(); }});
-    m.items.push_back({"Ancho personalizado", [&c] { return std::to_string(c.screenWidth); },
+    m.items.push_back({T("Ancho personalizado"), [&c] { return std::to_string(c.screenWidth); },
         [&c, live](int d) { stepSize(c, c.screenWidth, d); if (live) applyResolution(); }});
-    m.items.push_back({"Alto personalizado", [&c] { return std::to_string(c.screenHeight); },
+    m.items.push_back({T("Alto personalizado"), [&c] { return std::to_string(c.screenHeight); },
         [&c, live](int d) { stepSize(c, c.screenHeight, d); if (live) applyResolution(); }});
-    if (live) m.items.push_back({"Rotar imagen", [&c] { return std::string(kRotNames[c.rotation]); }, [&c](int d) { cycleRotation(c, d); }});
-    m.items.push_back({"Modo de escala", [&c] { return std::string(scaleNames[c.scaleMode]); },
+    if (live) m.items.push_back({T("Rotar imagen"), [&c] { return T(kRotNames[c.rotation]); }, [&c](int d) { cycleRotation(c, d); }});
+    m.items.push_back({T("Modo de escala"), [&c] { return T(scaleNames[c.scaleMode]); },
         [&c](int d) { c.scaleMode = (c.scaleMode + (d == 0 ? 1 : d) + SCALE_COUNT) % SCALE_COUNT; }});
-    m.items.push_back({"Mantener proporcion", [&c] { return std::string(c.keepAspect ? "Si" : "No"); },
+    m.items.push_back({T("Mantener proporcion"), [&c] { return T(c.keepAspect ? "Si" : "No"); },
         [&c](int) { c.keepAspect = !c.keepAspect; }});
-    m.items.push_back({"Filtro suave", [&c] { return std::string(c.filter ? "Si" : "No"); },
+    m.items.push_back({T("Filtro suave"), [&c] { return T(c.filter ? "Si" : "No"); },
         [&c](int) { c.filter = !c.filter; }});
     if (live) {
-        m.items.push_back({"Mostrar en", [&c] { return std::string(targetNames[c.target]); },
+        m.items.push_back({T("Mostrar en"), [&c] { return T(targetNames[c.target]); },
             [&c](int d) { c.target = (c.target + (d == 0 ? 1 : d) + TARGET_COUNT) % TARGET_COUNT; }});
-        m.items.push_back({"Zoom en TV", [&c] { return std::to_string(c.tvZoom) + "%"; },
+        m.items.push_back({T("Zoom en TV"), [&c] { return std::to_string(c.tvZoom) + "%"; },
             [&c](int d) { c.tvZoom = std::max(50, std::min(200, c.tvZoom + 5 * (d == 0 ? 1 : d))); }});
-        m.items.push_back({"Zoom en GamePad", [&c] { return std::to_string(c.padZoom) + "%"; },
+        m.items.push_back({T("Zoom en GamePad"), [&c] { return std::to_string(c.padZoom) + "%"; },
             [&c](int d) { c.padZoom = std::max(50, std::min(200, c.padZoom + 5 * (d == 0 ? 1 : d))); }});
     }
-    m.items.push_back({"Mostrar FPS", [&c] { return std::string(c.showFps ? "Si" : "No"); },
+    m.items.push_back({T("Mostrar FPS"), [&c] { return T(c.showFps ? "Si" : "No"); },
         [&c](int) { c.showFps = !c.showFps; }});
-    m.items.push_back({"Ajuste de fps", [&c] { return c.fpsLimit < 0 ? std::string("Automatico") : c.fpsLimit ? std::to_string(c.fpsLimit) + " fps" : std::string("Sin limite"); },
+    m.items.push_back({T("Ajuste de fps"), [&c] { return c.fpsLimit < 0 ? T("Automatico") : c.fpsLimit ? std::to_string(c.fpsLimit) + " fps" : T("Sin limite"); },
         [&c](int d) {
             int n = sizeof(fpsChoices) / sizeof(int), i = 0;
             for (int k = 0; k < n; ++k) if (fpsChoices[k] == c.fpsLimit) i = k;
@@ -849,7 +863,7 @@ static const int kKeyChoices[] = {0, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_
                                   KEY_NUM0, KEY_STAR, KEY_POUND};
 static const int kKeyChoiceCount = sizeof(kKeyChoices) / sizeof(kKeyChoices[0]);
 
-static std::string keyName(int k) {
+static std::string keyNameEs(int k) {
     switch (k) {
         case 0: return "Ninguna";
         case KEY_UP: return "Arriba";        case KEY_DOWN: return "Abajo";
@@ -862,14 +876,16 @@ static std::string keyName(int k) {
     return "?";
 }
 
+static std::string keyName(int k) { return T(keyNameEs(k).c_str()); }
+
 static std::string detectedPads() {
     int n[PAD_KINDS] = {0, 0};
     for (auto &kv : gPadKind) ++n[kv.second];
-    if (!n[0] && !n[1]) return "ningun mando detectado";
+    if (!n[0] && !n[1]) return T("ningun mando detectado");
     std::string s;
     if (n[PAD_GAMEPAD]) s += "GamePad";
-    if (n[PAD_PRO]) s += std::string(s.empty() ? "" : " + ") + "Mando Pro" + (n[PAD_PRO] > 1 ? " x" + std::to_string(n[PAD_PRO]) : "");
-    return "detectado: " + s;
+    if (n[PAD_PRO]) s += std::string(s.empty() ? "" : " + ") + T("Mando Pro") + (n[PAD_PRO] > 1 ? " x" + std::to_string(n[PAD_PRO]) : "");
+    return T("detectado: ") + s;
 }
 
 static int gSettingsKeymapIdx = 0, gSettingsTmIdx = 0;
@@ -879,13 +895,13 @@ static void buildSettings(bool fromInGame, int sel = 0);
 
 static void buildKeyMap(int kind, int sel = 0) {
     gMenu = Menu();
-    gMenu.title = "Mapeo de botones";
-    gMenu.subtitle = std::string(kKindNames[kind]) + "  -  " + detectedPads();
+    gMenu.title = T("Mapeo de botones");
+    gMenu.subtitle = T(kKindNames[kind]) + "  -  " + detectedPads();
     gMenu.width = 800;
     gMenu.sel = sel;
-    gMenu.items.push_back({"Mando que se edita", [kind] { return std::string(kKindNames[kind]); }, [kind](int) { buildKeyMap(1 - kind, 0); }});
+    gMenu.items.push_back({T("Mando que se edita"), [kind] { return T(kKindNames[kind]); }, [kind](int) { buildKeyMap(1 - kind, 0); }});
     for (int pi = 0; pi < PI_COUNT; ++pi) {
-        gMenu.items.push_back({kPiNames[pi], [kind, pi] { return keyName(gCfg.keymap.key[kind][pi]); },
+        gMenu.items.push_back({T(kPiNames[pi]), [kind, pi] { return keyName(gCfg.keymap.key[kind][pi]); },
             [kind, pi](int d) {
                 int cur = gCfg.keymap.key[kind][pi], idx = 0;
                 for (int i = 0; i < kKeyChoiceCount; ++i) if (kKeyChoices[i] == cur) idx = i;
@@ -893,21 +909,21 @@ static void buildKeyMap(int kind, int sel = 0) {
                 gCfg.keymap.key[kind][pi] = kKeyChoices[idx];
             }});
     }
-    gMenu.items.push_back({"Restablecer este mando", nullptr, [kind](int) {
+    gMenu.items.push_back({T("Restablecer este mando"), nullptr, [kind](int) {
         KeyMap def;
         for (int i = 0; i < PI_COUNT; ++i) gCfg.keymap.key[kind][i] = def.key[kind][i];
-        toast("Mapeo restablecido");
+        toast(T("Mapeo restablecido"));
     }});
-    gMenu.items.push_back({"Copiar al otro mando", nullptr, [kind](int) {
+    gMenu.items.push_back({T("Copiar al otro mando"), nullptr, [kind](int) {
         for (int i = 0; i < PI_COUNT; ++i) gCfg.keymap.key[1 - kind][i] = gCfg.keymap.key[kind][i];
-        toast(std::string("Copiado a: ") + kKindNames[1 - kind]);
+        toast(T("Copiado a: ") + T(kKindNames[1 - kind]));
     }});
-    gMenu.items.push_back({"Usar en todos los juegos", nullptr, [](int) {
+    gMenu.items.push_back({T("Usar en todos los juegos"), nullptr, [](int) {
         gGlobal.keymap = gCfg.keymap;
         saveGlobalConfig(gGlobal);
-        toast("Mapeo guardado como predeterminado");
+        toast(T("Mapeo guardado como predeterminado"));
     }});
-    gMenu.items.push_back({"Volver", nullptr, [](int) {
+    gMenu.items.push_back({T("Volver"), nullptr, [](int) {
         saveGameConfig(gCfgId, gCfg);
         buildSettings(gSettingsFromInGame, gSettingsKeymapIdx);
         gScreen = S_SETTINGS;
@@ -952,29 +968,29 @@ static void tmApplyTemplate(int t) {
 
 static void buildTouchMap(int sel) {
     gMenu = Menu();
-    gMenu.title = "Mapeo virtual";
-    gMenu.subtitle = "Para juegos tactiles: el mando toca la pantalla del juego";
+    gMenu.title = T("Mapeo virtual");
+    gMenu.subtitle = T("Para juegos tactiles: el mando toca la pantalla del juego");
     gMenu.width = 820;
     gMenu.sel = sel;
     GameConfig &c = gCfg;
-    gMenu.items.push_back({"Activar mapeo virtual", [&c] { return std::string(c.tmOn ? "Si" : "No"); }, [&c](int) { c.tmOn = !c.tmOn; if (!c.tmOn) gTm.releaseAll(); }});
-    gMenu.items.push_back({"Mostrar controles en pantalla", [&c] { return std::string(c.tmShow ? "Si" : "No"); }, [&c](int) { c.tmShow = !c.tmShow; }});
-    gMenu.items.push_back({"Opacidad", [&c] { return std::to_string(c.tmAlpha) + "%"; },
+    gMenu.items.push_back({T("Activar mapeo virtual"), [&c] { return T(c.tmOn ? "Si" : "No"); }, [&c](int) { c.tmOn = !c.tmOn; if (!c.tmOn) gTm.releaseAll(); }});
+    gMenu.items.push_back({T("Mostrar controles en pantalla"), [&c] { return T(c.tmShow ? "Si" : "No"); }, [&c](int) { c.tmShow = !c.tmShow; }});
+    gMenu.items.push_back({T("Opacidad"), [&c] { return std::to_string(c.tmAlpha) + "%"; },
         [&c](int d) { int v = c.tmAlpha + 10 * (d == 0 ? 1 : d); if (v > 100) v = d == 0 ? 20 : 100; c.tmAlpha = std::max(20, v); }});
-    gMenu.items.push_back({"Editar controles en pantalla...", [&c] { return std::to_string(c.tmControls.size()) + " controles"; }, [](int) { openTouchEditor(); }});
-    gMenu.items.push_back({"Plantilla (A = aplicar)", [] { return std::string(kTmTemplates[gTmTemplate]); },
+    gMenu.items.push_back({T("Editar controles en pantalla..."), [&c] { return std::to_string(c.tmControls.size()) + T(" controles"); }, [](int) { openTouchEditor(); }});
+    gMenu.items.push_back({T("Plantilla (A = aplicar)"), [] { return T(kTmTemplates[gTmTemplate]); },
         [](int d) {
-            if (d == 0) { tmApplyTemplate(gTmTemplate); toast(std::string("Plantilla aplicada: ") + kTmTemplates[gTmTemplate]); }
+            if (d == 0) { tmApplyTemplate(gTmTemplate); toast(T("Plantilla aplicada: ") + T(kTmTemplates[gTmTemplate])); }
             else gTmTemplate = (gTmTemplate + d + kTmTemplateCount) % kTmTemplateCount;
         }});
-    gMenu.items.push_back({"Cursor libre con stick", [&c] { return std::string(kCursorNames[c.cursorStick]); },
+    gMenu.items.push_back({T("Cursor libre con stick"), [&c] { return T(kCursorNames[c.cursorStick]); },
         [&c](int d) { gTm.releaseAll(); c.cursorStick = (c.cursorStick + (d == 0 ? 1 : d) + CURSOR_COUNT) % CURSOR_COUNT; }});
-    gMenu.items.push_back({"Boton de clic del cursor", [&c] { return std::string(kPiNames[c.cursorClick]); },
+    gMenu.items.push_back({T("Boton de clic del cursor"), [&c] { return T(kPiNames[c.cursorClick]); },
         [&c](int d) { gTm.releaseAll(); c.cursorClick = nextTmInput(c.cursorClick, d); }});
-    gMenu.items.push_back({"Velocidad del cursor", [&c] { return std::to_string(c.cursorSpeed); },
+    gMenu.items.push_back({T("Velocidad del cursor"), [&c] { return std::to_string(c.cursorSpeed); },
         [&c](int d) { int v = c.cursorSpeed + (d == 0 ? 1 : d); if (v > 10) v = d == 0 ? 1 : 10; c.cursorSpeed = std::max(1, v); }});
-    gMenu.items.push_back({"Quitar todos los controles", nullptr, [&c](int) { gTm.releaseAll(); c.tmControls.clear(); gTeSel = -1; toast("Controles eliminados"); }});
-    gMenu.items.push_back({"Volver", nullptr, [](int) {
+    gMenu.items.push_back({T("Quitar todos los controles"), nullptr, [&c](int) { gTm.releaseAll(); c.tmControls.clear(); gTeSel = -1; toast(T("Controles eliminados")); }});
+    gMenu.items.push_back({T("Volver"), nullptr, [](int) {
         saveGameConfig(gCfgId, gCfg);
         buildSettings(gSettingsFromInGame, gSettingsTmIdx);
         gScreen = S_SETTINGS;
@@ -987,31 +1003,39 @@ static void buildSettings(bool fromInGame, int sel) {
     gSettingsFromInGame = fromInGame;
     gMenu = Menu();
     gMenu.sel = sel;
-    gMenu.title = "Ajustes";
+    gMenu.title = T("Ajustes");
     gMenu.subtitle = gCfgId;
     gMenu.width = 760;
     addDisplayItems(gMenu, fromInGame);
     GameConfig &c = gCfg;
-    gMenu.items.push_back({"Tamano de fuente (medio)", [&c] { return std::to_string(c.fontMedium); },
+    // Paquetes con varios juegos en un JAR (p. ej. Hot Pursuit + Shift): elegir cuál se ejecuta al pulsar Jugar. Cambia al reiniciar el juego.
+    for (const GameInfo &g : gGames) {
+        if (g.id != gCfgId || g.midlets.size() < 2 || fromInGame) continue;
+        const std::vector<GameInfo::Midlet> mids = g.midlets;
+        gMenu.items.push_back({T("Juego del paquete (MIDlet)"), [&c, mids] { return mids[(size_t)std::min(std::max(c.midletIndex, 0), (int)mids.size() - 1)].name; },
+            [&c, mids](int d) { c.midletIndex = (std::min(std::max(c.midletIndex, 0), (int)mids.size() - 1) + (d == 0 ? 1 : d) + (int)mids.size()) % (int)mids.size(); }});
+        break;
+    }
+    gMenu.items.push_back({T("Tamano de fuente (medio)"), [&c] { return std::to_string(c.fontMedium); },
         [&c](int d) { c.fontMedium = std::max(8, std::min(28, c.fontMedium + (d == 0 ? 1 : d))); c.fontSmall = std::max(6, c.fontMedium - 2); c.fontLarge = c.fontMedium + 4; }});
-    gMenu.items.push_back({"Suavizado de fuente", [&c] { return std::string(c.fontAA ? "Si" : "No"); }, [&c](int) { c.fontAA = !c.fontAA; }});
-    gMenu.items.push_back({"Entrada tactil (GamePad)", [&c] { return std::string(c.touchInput ? "Si" : "No"); }, [&c](int) { c.touchInput = !c.touchInput; }});
-    gMenu.items.push_back({"Volumen del audio", [&c] { return std::to_string(c.volume) + "%"; },
+    gMenu.items.push_back({T("Suavizado de fuente"), [&c] { return T(c.fontAA ? "Si" : "No"); }, [&c](int) { c.fontAA = !c.fontAA; }});
+    gMenu.items.push_back({T("Entrada tactil (GamePad)"), [&c] { return T(c.touchInput ? "Si" : "No"); }, [&c](int) { c.touchInput = !c.touchInput; }});
+    gMenu.items.push_back({T("Volumen del audio"), [&c] { return std::to_string(c.volume) + "%"; },
         [&c](int d) {
             int v = c.volume + 10 * (d == 0 ? 1 : d);
             if (d == 0 && v > 100) v = 0;
             c.volume = std::max(0, std::min(100, v));
             applyVolume();
         }});
-    gMenu.items.push_back({"Avisar pausa al juego", [&c] { return std::string(c.notifyPause ? "Si" : "No"); }, [&c](int) { c.notifyPause = !c.notifyPause; }});
+    gMenu.items.push_back({T("Avisar pausa al juego"), [&c] { return T(c.notifyPause ? "Si" : "No"); }, [&c](int) { c.notifyPause = !c.notifyPause; }});
     gSettingsKeymapIdx = (int)gMenu.items.size();
-    gMenu.items.push_back({"Mapeo de botones...", nullptr, [](int) { buildKeyMap(gLastKind, 0); gScreen = S_KEYMAP; }});
+    gMenu.items.push_back({T("Mapeo de botones..."), nullptr, [](int) { buildKeyMap(gLastKind, 0); gScreen = S_KEYMAP; }});
     gSettingsTmIdx = (int)gMenu.items.size();
-    if (fromInGame) gMenu.items.push_back({"Mapeo virtual...", nullptr, [](int) { buildTouchMap(0); gScreen = S_TOUCHMAP; }});
-    gMenu.items.push_back({"Restablecer valores", nullptr, [&c](int) { gTm.releaseAll(); c = GameConfig(); c.keymap = gGlobal.keymap; applyVolume(); toast("Ajustes restablecidos"); }});
-    gMenu.items.push_back({"Guardar y volver", nullptr, [](int) {
+    if (fromInGame) gMenu.items.push_back({T("Mapeo virtual..."), nullptr, [](int) { buildTouchMap(0); gScreen = S_TOUCHMAP; }});
+    gMenu.items.push_back({T("Restablecer valores"), nullptr, [&c](int) { gTm.releaseAll(); c = GameConfig(); c.keymap = gGlobal.keymap; applyVolume(); toast(T("Ajustes restablecidos")); }});
+    gMenu.items.push_back({T("Guardar y volver"), nullptr, [](int) {
         saveGameConfig(gCfgId, gCfg);
-        toast("Ajustes guardados", gSettingsFromInGame ? 1000 : 2200);   // en el menú en juego el aviso dura 1 segundo
+        toast(T("Ajustes guardados"), gSettingsFromInGame ? 1000 : 2200);   // en el menú en juego el aviso dura 1 segundo
         if (gSettingsFromInGame) { buildInGame(); gScreen = S_INGAME; } else gScreen = S_LIBRARY;
     }});
 }
@@ -1027,13 +1051,13 @@ static void buildPopup() {
     gMenu.title = g.name;
     gMenu.subtitle = g.vendor.empty() ? g.id : (g.vendor + (g.version.empty() ? "" : "  v" + g.version));
     gMenu.width = 520;
-    gMenu.items.push_back({"Jugar", nullptr, [](int) { startGame(gGames[gSel]); }});
-    gMenu.items.push_back({"Ajustes", nullptr, [](int) {
-        gCfg = GameConfig(); gCfg.keymap = gGlobal.keymap; gCfgId = gGames[gSel].id; loadGameConfig(gCfgId, gCfg);
+    gMenu.items.push_back({T("Jugar"), nullptr, [](int) { startGame(gGames[gSel]); }});
+    gMenu.items.push_back({T("Ajustes"), nullptr, [](int) {
+        gCfg = GameConfig(); gCfg.keymap = gGlobal.keymap; gCfgId = gGames[gSel].id; loadGameConfig(gCfgId, gCfg, gGames[gSel].midletClass);
         buildSettings(false); gScreen = S_SETTINGS;
     }});
-    gMenu.items.push_back({"Eliminar juego...", nullptr, [](int) { buildDeleteConfirm(); }});
-    gMenu.items.push_back({"Cerrar", nullptr, [](int) { gScreen = S_LIBRARY; }});
+    gMenu.items.push_back({T("Eliminar juego..."), nullptr, [](int) { buildDeleteConfirm(); }});
+    gMenu.items.push_back({T("Cerrar"), nullptr, [](int) { gScreen = S_LIBRARY; }});
 }
 
 // Quita el juego de la lista sin volver a leer todos los JAR (reloadLibrary los relee uno a uno y tarda).
@@ -1049,23 +1073,23 @@ static void removeFromLibrary(const std::string &id) {
 }
 
 static void doDeleteGame(GameInfo g) {            // por valor: la lista de juegos cambia durante el borrado
-    showBusy("Eliminando juego...");
+    showBusy(T("Eliminando juego..."));
     DeleteReport r = deleteGame(g);
     if (r.jar) removeFromLibrary(g.id);             // el .jar ya no está: sale de la biblioteca aunque algo de lo demás haya fallado
     gScreen = S_LIBRARY;
-    if (r.ok) toast("Eliminado: " + g.name);
-    else if (r.jar) toast("Juego eliminado, pero: " + r.error);
-    else toast("No se pudo eliminar: " + r.error);
+    if (r.ok) toast(T("Eliminado: ") + g.name);
+    else if (r.jar) toast(T("Juego eliminado, pero: ") + T(r.error));
+    else toast(T("No se pudo eliminar: ") + T(r.error));
 }
 
 static void buildDeleteConfirm() {
     const GameInfo g = gGames[gSel];
     gMenu = Menu();
-    gMenu.title = "Eliminar juego?";
-    gMenu.subtitle = fitText(g.name, 20, 330) + ": se borran el juego, sus partidas, ajustes y log";
+    gMenu.title = T("Eliminar juego?");
+    gMenu.subtitle = fitText(g.name, 20, 330) + T(": se borran el juego, sus partidas, ajustes y log");
     gMenu.width = 860;
-    gMenu.items.push_back({"Cancelar", nullptr, [](int) { buildPopup(); }});            // la opción marcada por defecto es la segura
-    gMenu.items.push_back({"Si, eliminar todo", nullptr, [g](int) { doDeleteGame(g); }});
+    gMenu.items.push_back({T("Cancelar"), nullptr, [](int) { buildPopup(); }});            // la opción marcada por defecto es la segura
+    gMenu.items.push_back({T("Si, eliminar todo"), nullptr, [g](int) { doDeleteGame(g); }});
 }
 
 // ---------------------------------------------------------------- servidor FTP (recibir juegos desde otro dispositivo)
@@ -1073,34 +1097,61 @@ static int gFtpSeen = 0;                           // valor de ftpChanges() cuan
 static void refreshLibraryAfterFtp() {
     if (ftpChanges() == gFtpSeen) return;
     gFtpSeen = ftpChanges();
-    showBusy("Actualizando biblioteca...");
+    showBusy(T("Actualizando biblioteca..."));
     reloadLibrary();
+}
+
+// Puertos que se pueden elegir con izquierda/derecha. 0 = Automatico (21, luego 2121, luego 5000).
+// Si FTPiiU (plugin de Aroma) ya usa el 21, la consola no puede abrirlo dos veces: se elige otro puerto aqui.
+static const int kFtpPorts[] = {0, 21, 2121, 5000, 8021, 2221};
+static const int kFtpPortCount = (int)(sizeof kFtpPorts / sizeof kFtpPorts[0]);
+static void toggleFtp();
+static void changeFtpPort(int dir) {
+    int i = 0;
+    for (int k = 0; k < kFtpPortCount; ++k) if (kFtpPorts[k] == gGlobal.ftpPort) i = k;
+    i = (i + kFtpPortCount + (dir == 0 ? 1 : dir)) % kFtpPortCount;
+    gGlobal.ftpPort = kFtpPorts[i];
+    saveGlobalConfig(gGlobal);
+    if (ftpRunning()) {                               // el cambio se aplica al momento: se reinicia el servidor con el puerto nuevo
+        toggleFtp();                                  // apaga
+        toggleFtp();                                  // enciende
+    }
 }
 
 static void toggleFtp() {
     if (ftpRunning()) {
-        showBusy("Deteniendo servidor FTP...");
+        showBusy(T("Deteniendo servidor FTP..."));
         ftpStop();
-        toast("Servidor FTP apagado");
+        toast(T("Servidor FTP apagado"));
         return;
     }
-    showBusy("Iniciando servidor FTP...");
+    showBusy(T("Iniciando servidor FTP..."));
     std::string err;
-    if (ftpStart(cfgBaseDir() + "/games", err)) toast("Servidor FTP encendido");
-    else toast("No se pudo iniciar el FTP: " + err);
+    if (ftpStart(cfgBaseDir() + "/games", err, gGlobal.ftpPort)) toast(T("Servidor FTP encendido"));
+    else toast(T("No se pudo iniciar el FTP: ") + T(err));
 }
 
 static void buildAppMenu(int sel = 0);
+static void warmAllMenus();
+// Cambia el idioma de la interfaz (Español <-> English), lo guarda y reconstruye el menú manteniendo la fila marcada.
+static void changeLanguage(int dir) {
+    gGlobal.lang = (gGlobal.lang + LANG_COUNT + dir) % LANG_COUNT;
+    setLanguage(gGlobal.lang);
+    saveGlobalConfig(gGlobal);
+    const int keep = gMenu.sel;
+    warmAllMenus();                                 // rasteriza los textos nuevos de todos los menús (como al arrancar)
+    buildAppMenu(keep);
+}
 static int gAppMenuFtpIdx = 0, gAppMenuAboutIdx = 0;
-static const char *kAppVersion = "1.3.6";          // versión del emulador: se cambia solo aquí
+static const char *kAppVersion = "1.4.7";          // versión del emulador: se cambia solo aquí
 
 static void buildAbout() {
     gMenu = Menu();
-    gMenu.title = "Acerca de";
+    gMenu.title = T("Acerca de");
     gMenu.width = 760;
-    gMenu.items.push_back({"Autor", [] { return std::string("JK DORA/Luis Rojas"); }, nullptr});
-    gMenu.items.push_back({"Hecho en colaboracion con", [] { return std::string("Claude AI"); }, nullptr});
-    gMenu.items.push_back({"Volver", nullptr, [](int) { buildAppMenu(gAppMenuAboutIdx); gScreen = S_APPMENU; }});
+    gMenu.items.push_back({T("Autor"), [] { return std::string("JK DORA/Luis Rojas"); }, nullptr});
+    gMenu.items.push_back({T("Hecho en colaboracion con"), [] { return std::string("Claude AI"); }, nullptr});
+    gMenu.items.push_back({T("Volver"), nullptr, [](int) { buildAppMenu(gAppMenuAboutIdx); gScreen = S_APPMENU; }});
     gMenu.sel = 2;                                  // "Volver" marcado: A cierra la pantalla
 }
 static void leaveFtpMenu() {
@@ -1112,53 +1163,58 @@ static void leaveFtpMenu() {
 static void buildFtpMenu(int sel = 0) {
     gMenu = Menu();
     gMenu.sel = sel;
-    gMenu.title = "Servidor FTP";
-    gMenu.subtitle = "Misma red wifi: abre esa direccion en el PC/movil y copia los .jar";
+    gMenu.title = T("Servidor FTP");
+    gMenu.subtitle = T("Misma red wifi: abre esa direccion en el PC/movil y copia los .jar");
     gMenu.width = 860;
-    gMenu.items.push_back({"Servidor", [] { return std::string(ftpRunning() ? "Encendido" : "Apagado"); }, [](int) { toggleFtp(); }});
-    gMenu.items.push_back({"IP de la consola", [] {
+    gMenu.items.push_back({T("Servidor"), [] { return T(ftpRunning() ? "Encendido" : "Apagado"); }, [](int) { toggleFtp(); }});
+    gMenu.items.push_back({T("IP de la consola"), [] {
         if (!ftpRunning()) return std::string("-");
         std::string ip = ftpAddress();
-        return ip.empty() ? std::string("no disponible (ver Ajustes de Internet)") : ip;
+        return ip.empty() ? T("no disponible (ver Ajustes de Internet)") : ip;
     }, nullptr});
-    gMenu.items.push_back({"Puerto", [] { return ftpRunning() ? std::to_string(ftpPort()) : std::string("-"); }, nullptr});
-    gMenu.items.push_back({"Escribe en el PC o movil", [] { return ftpAddressText(); }, nullptr});
-    gMenu.items.push_back({"Usuario y clave", [] { return std::string("cualquiera (acceso libre)"); }, nullptr});
-    gMenu.items.push_back({"Conexiones", [] { return std::to_string(ftpClients()); }, nullptr});
-    gMenu.items.push_back({"Archivos recibidos", [] { return std::to_string(ftpReceived()); }, nullptr});
-    gMenu.items.push_back({"Ultimo archivo", [] { std::string f = ftpLastFile(); return f.empty() ? std::string("-") : fitText(f, 24, 420); }, nullptr});
-    gMenu.items.push_back({"Volver", nullptr, [](int) { leaveFtpMenu(); }});
+    gMenu.items.push_back({T("Puerto"), [] {
+        if (ftpRunning()) return std::to_string(ftpPort());
+        return gGlobal.ftpPort ? std::to_string(gGlobal.ftpPort) : T("Automatico");
+    }, [](int d) { changeFtpPort(d); }});
+    gMenu.items.push_back({T("Escribe en el PC o movil"), [] { return ftpAddressText(); }, nullptr});
+    gMenu.items.push_back({T("Usuario y clave"), [] { return T("cualquiera (acceso libre)"); }, nullptr});
+    gMenu.items.push_back({T("Conexiones"), [] { return std::to_string(ftpClients()); }, nullptr});
+    gMenu.items.push_back({T("Archivos recibidos"), [] { return std::to_string(ftpReceived()); }, nullptr});
+    gMenu.items.push_back({T("Ultimo archivo"), [] { std::string f = ftpLastFile(); return f.empty() ? std::string("-") : fitText(f, 24, 420); }, nullptr});
+    gMenu.items.push_back({T("Volver"), nullptr, [](int) { leaveFtpMenu(); }});
 }
 
 static void buildAppMenu(int sel) {
     gMenu = Menu();
-    gMenu.title = "Menu del emulador";
+    gMenu.title = T("Menu del emulador");
     gMenu.width = 640;
     gMenu.sel = sel;
-    gMenu.items.push_back({"Tema", [] { return std::string(gTheme->name); },
+    // "Language" se escribe igual en todos los idiomas (no se traduce) para que se encuentre aunque la interfaz esté en otro idioma.
+    gMenu.items.push_back({"Language", [] { return std::string(languageName(gGlobal.lang)); }, [](int d) { changeLanguage(d == 0 ? 1 : d); }});
+    gMenu.items.push_back({T("Tema"), [] { return std::string(gTheme->name); },
         [](int d) { gGlobal.theme = (gGlobal.theme + kThemeCount + (d == 0 ? 1 : d)) % kThemeCount; applyTheme(gGlobal.theme); }});
-    gMenu.items.push_back({"Mostrar ayudas", [] { return std::string(gGlobal.showHints ? "Si" : "No"); }, [](int) { gGlobal.showHints = !gGlobal.showHints; }});
-    gMenu.items.push_back({"Sonido al navegar", [] { return std::string(gGlobal.navSound ? "Si" : "No"); }, [](int) { gGlobal.navSound = !gGlobal.navSound; playNavSound(); }});
-    gMenu.items.push_back({"Sonido segun la pantalla", [] { return std::string(gGlobal.audioFollow ? "Si" : "No"); }, [](int) { gGlobal.audioFollow = !gGlobal.audioFollow; }});
-    gMenu.items.push_back({"Recargar biblioteca", nullptr, [](int) { gScreen = S_LIBRARY; showBusy("Recargando biblioteca..."); reloadLibrary(); toast("Biblioteca recargada"); }});
+    gMenu.items.push_back({T("Mostrar ayudas"), [] { return T(gGlobal.showHints ? "Si" : "No"); }, [](int) { gGlobal.showHints = !gGlobal.showHints; }});
+    gMenu.items.push_back({T("Sonido al navegar"), [] { return T(gGlobal.navSound ? "Si" : "No"); }, [](int) { gGlobal.navSound = !gGlobal.navSound; playNavSound(); }});
+    gMenu.items.push_back({T("Sonido segun la pantalla"), [] { return T(gGlobal.audioFollow ? "Si" : "No"); }, [](int) { gGlobal.audioFollow = !gGlobal.audioFollow; }});
+    gMenu.items.push_back({T("Recargar biblioteca"), nullptr, [](int) { gScreen = S_LIBRARY; showBusy(T("Recargando biblioteca...")); reloadLibrary(); toast(T("Biblioteca recargada")); }});
     gAppMenuFtpIdx = (int)gMenu.items.size();
-    gMenu.items.push_back({"Servidor FTP (recibir juegos)...", nullptr, [](int) { buildFtpMenu(); gScreen = S_FTP; }});
-    gMenu.items.push_back({"Version del emulador", [] { return std::string(kAppVersion); }, nullptr});
+    gMenu.items.push_back({T("Servidor FTP (recibir juegos)..."), nullptr, [](int) { buildFtpMenu(); gScreen = S_FTP; }});
+    gMenu.items.push_back({T("Version del emulador"), [] { return std::string(kAppVersion); }, nullptr});
     gAppMenuAboutIdx = (int)gMenu.items.size();
-    gMenu.items.push_back({"Acerca de", nullptr, [](int) { buildAbout(); gScreen = S_ABOUT; }});
-    gMenu.items.push_back({"Guardar y volver", nullptr, [](int) { saveGlobalConfig(gGlobal); gScreen = S_LIBRARY; }});
-    gMenu.items.push_back({"Salir del emulador", nullptr, [](int) { saveGlobalConfig(gGlobal); gRunning = false; }});
+    gMenu.items.push_back({T("Acerca de"), nullptr, [](int) { buildAbout(); gScreen = S_ABOUT; }});
+    gMenu.items.push_back({T("Guardar y volver"), nullptr, [](int) { saveGlobalConfig(gGlobal); gScreen = S_LIBRARY; }});
+    gMenu.items.push_back({T("Salir del emulador"), nullptr, [](int) { saveGlobalConfig(gGlobal); gRunning = false; }});
 }
 
 static void buildInGame() {
     gMenu = Menu();
-    gMenu.title = "Menu en juego";
+    gMenu.title = T("Menu en juego");
     gMenu.subtitle = gCfgId;
     gMenu.width = 620;
-    gMenu.items.push_back({"Continuar", nullptr, [](int) { pauseGame(false); gScreen = S_PLAYING; }});
+    gMenu.items.push_back({T("Continuar"), nullptr, [](int) { pauseGame(false); gScreen = S_PLAYING; }});
     // Todo lo demas (FPS, volumen, mapeos, pantalla, zoom, rotacion, resolucion...) esta dentro de Ajustes, sin repetir opciones.
-    gMenu.items.push_back({"Ajustes", nullptr, [](int) { buildSettings(true); gScreen = S_SETTINGS; }});
-    gMenu.items.push_back({"Cerrar juego y volver al menu", nullptr, [](int) { stopGame(); }});
+    gMenu.items.push_back({T("Ajustes"), nullptr, [](int) { buildSettings(true); gScreen = S_SETTINGS; }});
+    gMenu.items.push_back({T("Cerrar juego y volver al menu"), nullptr, [](int) { stopGame(); }});
 }
 
 // --- ejecución del juego ---
@@ -1184,7 +1240,7 @@ static void showBusy(const std::string &msg, bool startup) {
         SDL_Rect top = {0, 0, SW, kLibTop};
         SDL_RenderFillRect(gRen, &top);
         drawLogo(24, 10, 64);
-        drawText("J2U Emulator", 40, C_ONTOP, 104, 18);
+        drawText(T("J2U Emulator"), 40, C_ONTOP, 104, 18);
     } else {
         drawLibrary();
         SDL_SetRenderDrawBlendMode(gRen, SDL_BLENDMODE_BLEND);
@@ -1205,7 +1261,7 @@ static void scanProgress(int done, int total) {
     const uint32_t now = SDL_GetTicks();
     if (done != 0 && done != total && now - last < 120) return;
     last = now;
-    showBusy("Leyendo juegos nuevos...  " + std::to_string(done) + " / " + std::to_string(total));
+    showBusy(T("Leyendo juegos nuevos...  ") + std::to_string(done) + " / " + std::to_string(total));
 }
 
 static void warmMenu(const Menu &mn) {
@@ -1219,7 +1275,7 @@ static void warmMenu(const Menu &mn) {
 }
 // Rasteriza de antemano los textos de todos los menús: así abrir un menú no genera decenas de texturas en un solo fotograma.
 static void warmAllMenus() {
-    showBusy("Preparando interfaz...");
+    showBusy(T("Preparando interfaz..."));
     Menu keep = std::move(gMenu);
     buildAppMenu(); warmMenu(gMenu);
     buildInGame(); warmMenu(gMenu);
@@ -1237,24 +1293,24 @@ static void warmAllMenus() {
 static void releaseRuntime() {
     if (!gRt) return;
     gRt->stop();
-    if (gRt->stuck()) { (void)gRt.release(); toast("El juego no respondio al cerrarse"); }
+    if (gRt->stuck()) { (void)gRt.release(); toast(T("El juego no respondio al cerrarse")); }
     else gRt.reset();
 }
 
 static std::string gLoadingName;
 static void startGame(const GameInfo &g) {
-    showBusy("Iniciando juego...");                  // sin esto la pantalla parecía congelada mientras se leía todo
+    showBusy(T("Iniciando juego..."));                  // sin esto la pantalla parecía congelada mientras se leía todo
     gLoadingName = g.name;
     gCfg = GameConfig();
     gCfg.keymap = gGlobal.keymap;
     gCfgId = g.id;
-    loadGameConfig(gCfgId, gCfg);
+    loadGameConfig(gCfgId, gCfg, g.midletClass);
     applyVolume();
     resetGameKeys();
     gTm.reset();
-    if (ftpRunning()) { ftpStop(); toast("Servidor FTP apagado para jugar"); }
+    if (ftpRunning()) { ftpStop(); toast(T("Servidor FTP apagado para jugar")); }
     gRt.reset(createRuntime());
-    if (!gRt->start(g, gCfg)) { const std::string why = gRt->status(); releaseRuntime(); toast("No se pudo iniciar: " + why); gScreen = S_LIBRARY; return; }
+    if (!gRt->start(g, gCfg)) { const std::string why = gRt->status(); releaseRuntime(); toast(T("No se pudo iniciar: ") + T(why)); gScreen = S_LIBRARY; return; }
     gRt->setNotifyPause(gCfg.notifyPause);
     ensureGameTexture();
     gFpsT0 = SDL_GetTicks(); gFpsCount = 0; gFpsShown = 0; gGameFps = 0; gSerLast = gRt->frameSerial();
@@ -1269,7 +1325,7 @@ static void stopGame() {
     saveGameConfig(gCfgId, gCfg);
     gScreen = S_LIBRARY;
     refreshLibraryAfterFtp();                       // por si llegaron juegos por FTP antes de arrancar este
-    toast("Juego cerrado");
+    toast(T("Juego cerrado"));
 }
 
 // Rectángulo que ocupa en pantalla la imagen YA girada (si gira 90/270 grados, ancho y alto se intercambian).
@@ -1347,7 +1403,7 @@ static void drawTouchOverlay(const SDL_Rect &d, bool editing) {
         if (c.type == VC_BUTTON) {
             tmCircle(sx, sy, R, rgba(C_ACCENT.r, C_ACCENT.g, C_ACCENT.b, a));
             tmCircle(sx, sy, R - 3, pr ? rgba(C_ACCENT.r, C_ACCENT.g, C_ACCENT.b, a) : rgba(15, 18, 30, a * 8 / 10));
-            tmLabel(kPiShort[c.input], 2 * R - 8, (int)(R * 0.8), (int)sx, (int)sy);
+            tmLabel(T(kPiShort[c.input]), 2 * R - 8, (int)(R * 0.8), (int)sx, (int)sy);
         } else {
             tmCircle(sx, sy, R, rgba(C_ACCENT.r, C_ACCENT.g, C_ACCENT.b, a * 7 / 10));
             tmCircle(sx, sy, R - 3, rgba(15, 18, 30, a * 45 / 100));
@@ -1355,9 +1411,9 @@ static void drawTouchOverlay(const SDL_Rect &d, bool editing) {
             const double kx = sx + gTm.vecX((int)i) * (R - kr), ky = sy + gTm.vecY((int)i) * (R - kr);
             tmCircle(kx, ky, kr, rgba(C_ACCENT.r, C_ACCENT.g, C_ACCENT.b, pr ? 255 : a));
             if (editing) {
-                int lw = textSize(kStickShort[c.input], 20).x + 20;
+                int lw = textSize(T(kStickShort[c.input]), 20).x + 20;
                 fillRound((int)sx - lw / 2, (int)sy + R + 4, lw, 28, 10, rgba(0, 0, 0, 200));
-                tmLabel(kStickShort[c.input], 4 * R, 20, (int)sx, (int)sy + R + 18);
+                tmLabel(T(kStickShort[c.input]), 4 * R, 20, (int)sx, (int)sy + R + 18);
             }
         }
     }
@@ -1391,11 +1447,11 @@ static void drawGame(bool overlay = true) {
         SDL_SetRenderDrawColor(gRen, 0, 0, 0, 160);
         SDL_Rect b = {0, SH - 44, SW, 44};
         SDL_RenderFillRect(gRen, &b);
-        drawText("Modo prueba: falta el interprete de bytecode J2ME (el juego aun no se ejecuta). " + gRt->status(), 18, C_ACCENT, SW / 2, SH - 34, 1);
+        drawText(T("Modo prueba: falta el interprete de bytecode J2ME (el juego aun no se ejecuta). ") + T(gRt->status()), 18, C_ACCENT, SW / 2, SH - 34, 1);
     }
     if (gCfg.showFps) {
         fillRound(14, 12, 410, 40, 10, SDL_Color{0, 0, 0, 170});
-        drawText(std::to_string(gFpsShown) + " FPS  |  juego " + std::to_string(gGameFps) + (gCfg.fpsLimit < 0 ? "  (auto " + std::to_string(gRt->currentFpsCap()) + ")" : std::string()), 24, C_ACCENT, 28, 17);
+        drawText(std::to_string(gFpsShown) + T(" FPS  |  juego ") + std::to_string(gGameFps) + (gCfg.fpsLimit < 0 ? T("  (auto ") + std::to_string(gRt->currentFpsCap()) + ")" : std::string()), 24, C_ACCENT, 28, 17);
     }
 }
 
@@ -1405,7 +1461,7 @@ static void drawLoading() {
     fillRect(0, 0, SW, SH, SDL_Color{0, 0, 0, 150});
     const int w = 520, h = 170, x = (SW - w) / 2, y = (SH - h) / 2;
     fillRound(x, y, w, h, 18, C_PANEL);
-    drawText("Cargando juego...", 30, C_TEXT, SW / 2, y + 22, 1);
+    drawText(T("Cargando juego..."), 30, C_TEXT, SW / 2, y + 22, 1);
     drawText(fitText(gLoadingName, 22, w - 40), 22, C_DIM, SW / 2, y + 66, 1);
     const int t = (int)(SDL_GetTicks() / 90) % 12;
     for (int i = 0; i < 12; ++i) {
@@ -1428,7 +1484,7 @@ static int teFreeInput() {                                   // primera entrada 
 }
 static void teAdd(int type) {
     int n = (int)gCfg.tmControls.size();
-    if (n >= kMaxVirtualControls) { toast("Maximo de controles alcanzado"); return; }
+    if (n >= kMaxVirtualControls) { toast(T("Maximo de controles alcanzado")); return; }
     VirtualControl c;
     c.type = type;
     c.input = type == VC_STICK ? VS_LEFT : teFreeInput();
@@ -1518,7 +1574,7 @@ static void drawTouchEditor() {
     else {
         fillRect(0, 0, SW, SH, SDL_Color{12, 14, 22, 255});
         fillRect(d.x, d.y, d.w, d.h, SDL_Color{34, 38, 54, 255});
-        drawText("Vista previa (no hay juego en marcha)", 22, rgba(190, 195, 210, 255), SW / 2, d.y + 14, 1);
+        drawText(T("Vista previa (no hay juego en marcha)"), 22, rgba(190, 195, 210, 255), SW / 2, d.y + 14, 1);
     }
     drawTouchOverlay(d, true);
 
@@ -1529,13 +1585,13 @@ static void drawTouchEditor() {
     fillRect(0, py, SW, PH, rgba(8, 10, 18, 240));
     fillRect(0, teLegendAtBottom() ? py : py + PH - 3, SW, 3, C_ACCENT);
 
-    std::string info = "MAPEO VIRTUAL  -  ";
+    std::string info = T("MAPEO VIRTUAL  -  ");
     if (gTeSel >= 0 && gTeSel < n) {
         const VirtualControl &c = gCfg.tmControls[gTeSel];
-        info += "Control " + std::to_string(gTeSel + 1) + " de " + std::to_string(n) + ": " +
-                (c.type == VC_STICK ? std::string("joystick (") + kStickShort[c.input] + ")" : std::string("boton ") + kPiNames[c.input]) +
-                "   tamano " + std::to_string((int)(c.r * 100)) + "%";
-    } else info += n ? "toca un control o elige uno con L / R" : "no hay controles: pulsa A (boton) o Y (joystick) para crear uno";
+        info += T("Control ") + std::to_string(gTeSel + 1) + T(" de ") + std::to_string(n) + ": " +
+                (c.type == VC_STICK ? T("joystick (") + T(kStickShort[c.input]) + ")" : T("boton ") + T(kPiNames[c.input])) +
+                T("   tamano ") + std::to_string((int)(c.r * 100)) + "%";
+    } else info += T(n ? "toca un control o elige uno con L / R" : "no hay controles: pulsa A (boton) o Y (joystick) para crear uno");
     drawText(fitText(info, 26, SW - 40), 26, C_ACCENT, 20, py + 10);
 
     struct Row { const char *key, *what; };
@@ -1545,10 +1601,11 @@ static void drawTouchEditor() {
     const int colW = (SW - 40) / 4;
     for (int r = 0; r < 2; ++r) for (int c = 0; c < 4; ++c) {
         const int x = 20 + c * colW, y = py + 52 + r * 40;
-        const int kw = textSize(rows[r][c].key, 22).x + 20;
+        const std::string rkey = T(rows[r][c].key), rwhat = T(rows[r][c].what);
+        const int kw = textSize(rkey, 22).x + 20;
         fillRound(x, y, kw, 32, 9, C_TOP);                                   // la "tecla", con la pareja de colores del tema
-        drawText(rows[r][c].key, 22, C_ONTOP, x + 10, y + 3);
-        drawText(fitText(rows[r][c].what, 22, colW - kw - 18), 22, rgba(255, 255, 255, 255), x + kw + 8, y + 3);
+        drawText(rkey, 22, C_ONTOP, x + 10, y + 3);
+        drawText(fitText(rwhat, 22, colW - kw - 18), 22, rgba(255, 255, 255, 255), x + kw + 8, y + 3);
     }
 }
 
@@ -1781,7 +1838,7 @@ static void applyAudioRoute(int t) {
     if (t == TARGET_BOTH) { axOutStop(); SDL_PauseAudioDevice(gAudioDev, 0); return; }
     if (axOutRunning()) axOutStop();
     if (axOutStart(t == TARGET_TV ? AXOUT_TV : AXOUT_GAMEPAD, audioEngine().rate(), axRenderCb)) SDL_PauseAudioDevice(gAudioDev, 1);
-    else { SDL_PauseAudioDevice(gAudioDev, 0); toast("No se pudo separar el sonido: suena por TV y GamePad"); }
+    else { SDL_PauseAudioDevice(gAudioDev, 0); toast(T("No se pudo separar el sonido: suena por TV y GamePad")); }
 }
 static void applyScreenTarget(int t) {
 #ifdef __WIIU__
@@ -1797,8 +1854,8 @@ static void updateScreenTarget() {
     if (want == gAppliedTarget) { if (want != TARGET_BOTH && ++refresh >= 120) { refresh = 0; applyScreenTarget(want); } return; }   // por si SDL vuelve a encender la pantalla
     refresh = 0;
     applyScreenTarget(want);
-    if (want == TARGET_TV) toast("Mostrando solo en la TV (GamePad apagado). Con + y - vuelve a encenderse");
-    else if (want == TARGET_GAMEPAD) toast("Mostrando solo en el GamePad (TV apagada). Con + y - vuelve a encenderse");
+    if (want == TARGET_TV) toast(T("Mostrando solo en la TV (GamePad apagado). Con + y - vuelve a encenderse"));
+    else if (want == TARGET_GAMEPAD) toast(T("Mostrando solo en el GamePad (TV apagada). Con + y - vuelve a encenderse"));
 }
 
 int main(int, char **) {
@@ -1807,6 +1864,7 @@ int main(int, char **) {
     startConfigWriter();                       // el hilo que escribe los ajustes se crea ya, no al primer "Guardar"
     loadGlobalConfig(gGlobal);
     applyTheme(gGlobal.theme);
+    setLanguage(gGlobal.lang);
 
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     bootLog("2 ajustes cargados");
@@ -1838,7 +1896,7 @@ int main(int, char **) {
     bootLog("5 fuente y CLDC listos");
     openPads();
     bootLog("6 mandos abiertos");
-    showBusy("Buscando juegos...", true);      // antes: pantalla negra hasta terminar de leer la SD (con muchos juegos, en el primer arranque, parecía colgado)
+    showBusy(T("Buscando juegos..."), true);      // antes: pantalla negra hasta terminar de leer la SD (con muchos juegos, en el primer arranque, parecía colgado)
     reloadLibrary();
     bootLog("7 biblioteca cargada");
     warmAllMenus();
@@ -1885,7 +1943,7 @@ int main(int, char **) {
                 if (gRt->finished()) {                 // notifyDestroyed(), todos los hilos acabaron o hubo un error
                     std::string why = gRt->status();
                     stopGame();
-                    toast("El juego termino: " + why);
+                    toast(T("El juego termino: ") + T(why));
                     continue;
                 }
             }
@@ -1895,9 +1953,9 @@ int main(int, char **) {
         SDL_SetRenderDrawColor(gRen, 0, 0, 0, 255);
         SDL_RenderClear(gRen);
         const Screen base = gScreen;
-        if (base == S_PLAYING || base == S_INGAME) { if (gRt) drawGame(); if (base == S_PLAYING && gRt && gRt->loading()) drawLoading(); if (base == S_INGAME) drawMenu(gMenu); }
+        if (base == S_PLAYING || base == S_INGAME) { if (gRt) drawGame(); if (base == S_PLAYING && gRt && gRt->loading()) drawLoading(); if (base == S_INGAME) drawMenu(gMenu, kInGamePanelAlpha); }
         else if (base == S_TOUCHEDIT) drawTouchEditor();
-        else if ((base == S_SETTINGS || base == S_KEYMAP || base == S_TOUCHMAP) && gSettingsFromInGame && gRt) { drawGame(); drawMenu(gMenu); }
+        else if ((base == S_SETTINGS || base == S_KEYMAP || base == S_TOUCHMAP) && gSettingsFromInGame && gRt) { drawGame(); drawMenu(gMenu, kInGamePanelAlpha); }
         else {
             drawLibrary();
             if (base != S_LIBRARY) drawMenu(gMenu);

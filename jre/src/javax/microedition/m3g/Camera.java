@@ -3,6 +3,7 @@ public class Camera extends Node {
   public static final int GENERIC = 48, PARALLEL = 49, PERSPECTIVE = 50;
   private Transform proj = new Transform(); private int type = GENERIC;
   public Camera() {}
+  public Object3D duplicate() { Camera c = new Camera(); c.proj.set(proj); c.type = type; copyNodeTo(c); return c; }
   public void setPerspective(float fovy, float aspect, float near, float far) {
     if (fovy <= 0 || fovy >= 180 || aspect <= 0 || near <= 0 || far <= 0) throw new IllegalArgumentException();
     double h = Math.toRadians(fovy) / 2; float tn = (float) (Math.sin(h) / Math.cos(h));

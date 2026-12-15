@@ -43,6 +43,17 @@ bool loadGameInfo(const std::string &jarPath, GameInfo &g) {
             g.midletClass = trim(v.substr(b + 1));
         }
     }
+    for (int i = 1; i <= 16; ++i) {                          // MIDlet-1 .. MIDlet-16: nombre, icono, clase
+        auto it = m.find("MIDlet-" + std::to_string(i));
+        if (it == m.end()) { if (i == 1) continue; break; }
+        const std::string &v = it->second;
+        size_t a = v.find(','), b = a == std::string::npos ? a : v.find(',', a + 1);
+        if (a == std::string::npos || b == std::string::npos) continue;
+        GameInfo::Midlet md; md.name = trim(v.substr(0, a)); md.cls = trim(v.substr(b + 1));
+        if (md.cls.empty()) continue;
+        if (md.name.empty()) md.name = md.cls;
+        g.midlets.push_back(md);
+    }
     if (icon.empty() && m.count("MIDlet-Icon")) icon = trim(m["MIDlet-Icon"]);
     if (!icon.empty()) {
         if (icon[0] == '/') icon.erase(0, 1);
@@ -55,7 +66,7 @@ bool loadGameInfo(const std::string &jarPath, GameInfo &g) {
 // cache/library.idx guarda nombre, datos e icono de cada JAR junto con su tamaño y fecha. Al recargar solo se abren los JAR
 // nuevos o modificados: con cientos de juegos pasa de varios segundos (leer toda la SD) a una fracción de segundo.
 struct CacheEntry { uint64_t size = 0; int64_t mtime = 0; GameInfo g; };
-static const uint32_t kCacheVersion = 2;
+static const uint32_t kCacheVersion = 3;     // 3: guarda la lista de MIDlets del JAR
 
 static void putU32(std::string &o, uint32_t v) { for (int i = 0; i < 4; ++i) o.push_back((char)((v >> (8 * i)) & 255)); }
 static void putU64(std::string &o, uint64_t v) { putU32(o, (uint32_t)v); putU32(o, (uint32_t)(v >> 32)); }
@@ -93,6 +104,9 @@ static std::map<std::string, CacheEntry> readCache() {
         std::string fname = r.str(1024);
         e.size = r.u64(); e.mtime = (int64_t)r.u64();
         e.g.name = r.str(); e.g.vendor = r.str(); e.g.version = r.str(); e.g.midletClass = r.str();
+        uint32_t nm = r.u32();
+        if (nm > 32) { r.ok = false; break; }
+        for (uint32_t k = 0; k < nm && r.ok; ++k) { GameInfo::Midlet md; md.name = r.str(1024); md.cls = r.str(1024); e.g.midlets.push_back(md); }
         std::string icon = r.str(4u << 20);
         if (!r.ok) break;
         e.g.iconPng.assign(icon.begin(), icon.end());
@@ -110,6 +124,8 @@ static void writeCache(const std::vector<std::pair<std::string, CacheEntry>> &v)
         putStr(o, kv.first);
         putU64(o, kv.second.size); putU64(o, (uint64_t)kv.second.mtime);
         putStr(o, kv.second.g.name); putStr(o, kv.second.g.vendor); putStr(o, kv.second.g.version); putStr(o, kv.second.g.midletClass);
+        putU32(o, (uint32_t)kv.second.g.midlets.size());
+        for (auto &md : kv.second.g.midlets) { putStr(o, md.name); putStr(o, md.cls); }
         putU32(o, (uint32_t)kv.second.g.iconPng.size());
         o.append((const char *)kv.second.g.iconPng.data(), kv.second.g.iconPng.size());
     }

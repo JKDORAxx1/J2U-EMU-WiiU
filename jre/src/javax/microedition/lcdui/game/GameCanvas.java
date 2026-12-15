@@ -7,7 +7,7 @@ public abstract class GameCanvas extends Canvas {
   protected GameCanvas(boolean suppressKeyEvents) { _suppress = suppressKeyEvents; }
   private void ensure() { int w = getWidth(), h = getHeight(); if (buffer == null || buffer.getWidth() != w || buffer.getHeight() != h) { buffer = Image.createImage(w, h); bg = buffer.getGraphics(); bg.setColor(0xFFFFFF); bg.fillRect(0, 0, w, h); bg.setColor(0); } }
   protected Graphics getGraphics() { ensure(); return bg; }
-  public void flushGraphics() { ensure(); Graphics g = Display.screenGraphics(); g.drawImage(buffer, 0, 0, 0); Display.flushScreen(); }
+  public void flushGraphics() { ensure(); Display.flushImage(buffer); }
   public void flushGraphics(int x, int y, int w, int h) { flushGraphics(); }
   public int getKeyStates() { int r = _keyBits | _latched; _latched = _keyBits; return r; }
   public void paint(Graphics g) { ensure(); g.drawImage(buffer, 0, 0, 0); }

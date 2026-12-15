@@ -15,6 +15,8 @@ J2ME (Java ME) game emulator for the Nintendo Wii U.
 3. In FileZilla, WinSCP, Windows Explorer or any phone FTP app, connect with any user and password and copy your `.jar`/`.jad` files into the `games` folder.
 4. Leave the FTP screen. The library refreshes by itself.
 
+If FTPiiU (the Aroma plugin) is already using port 21, pick another **Port** in the FTP screen (left/right: Automatic, 21, 2121, 5000, 8021, 2221). The console IP is the same for both; only the port must differ. The choice is saved.
+
 The FTP access is open: turn it on only on a network you trust and turn it off when you finish. It also shuts down by itself when you start a game.
 
 ## Menu navigation
@@ -120,6 +122,8 @@ Emulador de juegos J2ME (Java ME) para la Nintendo Wii U.
 2. En el emulador, pulsa `+` > **Servidor FTP (recibir juegos)...**. La pantalla muestra la IP de la consola, el puerto y la dirección completa (`ftp://IP:puerto`).
 3. En FileZilla, WinSCP, el Explorador de Windows o cualquier app de FTP del móvil, conéctate con cualquier usuario y clave y copia tus `.jar`/`.jad` en la carpeta `games`.
 4. Sal de la pantalla del FTP. La biblioteca se actualiza sola.
+
+Si FTPiiU (el plugin de Aroma) ya usa el puerto 21, elige otro **Puerto** en la pantalla del FTP (izquierda/derecha: Automatico, 21, 2121, 5000, 8021, 2221). La IP de la consola es la misma para ambos; solo el puerto debe ser distinto. La elección se guarda.
 
 El acceso por FTP es libre: enciéndelo solo en una red de confianza y apágalo al terminar. También se apaga solo al iniciar un juego.
 

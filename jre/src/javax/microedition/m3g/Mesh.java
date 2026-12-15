@@ -17,6 +17,7 @@ public class Mesh extends Node {
     for (int i = 0; i < ib.length; i++) { if (ib[i] != null && ib[i].getUserID() == id) return ib[i]; if (ap[i] != null) { Object3D r = ap[i].findLocal(id); if (r != null) return r; } }
     return null;
   }
+  public Object3D duplicate() { Mesh m = new Mesh(vb, ib, ap); copyNodeTo(m); return m; }
   public VertexBuffer getVertexBuffer() { return vb; }
   public int getSubmeshCount() { return ib.length; }
   public IndexBuffer getIndexBuffer(int i) { return ib[i]; }

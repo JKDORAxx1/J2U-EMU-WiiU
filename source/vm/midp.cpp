@@ -25,6 +25,14 @@ static inline uint32_t blend(uint32_t dst, uint32_t src) {
     return 0xFF000000u | rb | g;
 }
 
+// Mezcla para 0 < a < 255 (los casos 0 y 255 ya los filtra quien llama)
+static inline uint32_t blendMid(uint32_t dst, uint32_t src, uint32_t a) {
+    uint32_t ia = 255 - a;
+    uint32_t rb = (((src & 0xFF00FF) * a + (dst & 0xFF00FF) * ia) >> 8) & 0xFF00FF;
+    uint32_t g = (((src & 0x00FF00) * a + (dst & 0x00FF00) * ia) >> 8) & 0x00FF00;
+    return 0xFF000000u | rb | g;
+}
+
 struct Surf {
     uint32_t *px; int w, h, cx0, cy0, cx1, cy1;
     void clampClip() {
@@ -161,38 +169,52 @@ void registerMidpNatives(VM &vm) {
         int ow = tr >= 4 ? rh : rw, oh = tr >= 4 ? rw : rh;
         int i0 = std::max(0, d.cx0 - dx), j0 = std::max(0, d.cy0 - dy);
         int i1 = std::min(ow, d.cx1 - dx), j1 = std::min(oh, d.cy1 - dy);
-        if (tr == 0 || tr == 2) {
-            // Camino rápido (sin giro 90°): recorte previo de la región de origen y bucles por fila sin switch ni comprobaciones por píxel.
-            bool mir = tr == 2;
-            // columnas válidas i: origen px = sx + (mir ? rw-1-i : i) debe estar en [0, sw)
-            int lo = i0, hi = i1;
-            if (!mir) { lo = std::max(lo, -sx); hi = std::min(hi, sw - sx); }
-            else { lo = std::max(lo, rw - 1 - (sw - 1 - sx)); hi = std::min(hi, rw - 1 + sx + 1); }
-            int jlo = std::max(j0, -sy), jhi = std::min(j1, sh - sy);
-            if (lo >= hi || jlo >= jhi) return;
-            for (int j = jlo; j < jhi; ++j) {
-                uint32_t *drow = d.px + (size_t)(dy + j) * d.w + dx;
-                const uint32_t *srow = sp + (size_t)(sy + j) * sw;
-                if (!mir) {
-                    const uint32_t *sr = srow + sx;
-                    if (!alpha) { for (int i = lo; i < hi; ++i) drow[i] = sr[i] | 0xFF000000u; }
-                    else for (int i = lo; i < hi; ++i) {
-                        uint32_t c = sr[i], al = c >> 24;
-                        if (al == 255) drow[i] = c;
-                        else if (al) drow[i] = blend(drow[i], c);
+        if (i0 >= i1 || j0 >= j1) return;
+        // 1.4.4: modo de mezcla según los píxeles de la imagen. alpha=false: imagen mutable (siempre opaca en MIDP).
+        // Las inmutables se clasifican UNA vez (sus píxeles no cambian) y se guarda en las banderas del int[]:
+        // opaca -> copia de filas; alfa binaria (0/255, lo típico de los PNG de J2ME) -> una comparación por píxel; si no, mezcla.
+        int mode = 0;                                          // 0 opaca (OR alfa), 1 opaca exacta (memcpy), 2 binaria, 3 mezcla
+        if (alpha) {
+            if (!(sa->flags & OF_ALPHA_KNOWN)) {
+                bool opq = true, bin = true; size_t n = (size_t)sw * sh;
+                for (size_t k = 0; k < n && bin; ++k) { uint32_t al = sp[k] >> 24; if (al != 255) { opq = false; if (al) bin = false; } }
+                sa->flags |= OF_ALPHA_KNOWN | (opq ? OF_ALPHA_OPAQUE : 0) | (!opq && bin ? OF_ALPHA_BINARY : 0);
+            }
+            mode = (sa->flags & OF_ALPHA_OPAQUE) ? 1 : (sa->flags & OF_ALPHA_BINARY) ? 2 : 3;
+        }
+        // Si la región pedida está dentro de la imagen (lo normal) no hace falta comprobar límites por píxel.
+        bool inside = sx >= 0 && sy >= 0 && sx + rw <= sw && sy + rh <= sh;
+        if (inside) {
+            // destino (i,j) -> origen (u,v) = (cu + i*ui + j*uj, cv + i*vi + j*vj) para las 8 transformaciones MIDP
+            static const int8_t T[8][6] = { {1,0,0,1,0,0}, {1,0,0,-1,0,1}, {-1,0,0,1,1,0}, {-1,0,0,-1,1,1},
+                                            {0,1,1,0,0,0}, {0,1,-1,0,0,1}, {0,-1,1,0,1,0}, {0,-1,-1,0,1,1} };
+            int tt = tr & 7; const int8_t *m = T[tt];
+            int ui = m[0], uj = m[1], vi = m[2], vj = m[3], cu = m[4] ? rw - 1 : 0, cv = m[5] ? rh - 1 : 0;
+            ptrdiff_t stepI = (ptrdiff_t)vi * sw + ui, stepJ = (ptrdiff_t)vj * sw + uj;
+            const uint32_t *base = sp + (ptrdiff_t)(sy + cv) * sw + (sx + cu) + stepI * i0 + stepJ * j0;
+            int n = i1 - i0;
+            for (int j = j0; j < j1; ++j, base += stepJ) {
+                uint32_t *dr = d.px + (size_t)(dy + j) * d.w + dx + i0;
+                const uint32_t *s = base;
+                if (stepI == 1) {
+                    switch (mode) {
+                        case 0: for (int i = 0; i < n; ++i) dr[i] = s[i] | 0xFF000000u; break;
+                        case 1: memcpy(dr, s, (size_t)n * 4); break;
+                        case 2: for (int i = 0; i < n; ++i) { uint32_t c = s[i]; if (c >= 0xFF000000u) dr[i] = c; } break;
+                        default: for (int i = 0; i < n; ++i) { uint32_t c = s[i], al = c >> 24; if (al == 255) dr[i] = c; else if (al) dr[i] = blendMid(dr[i], c, al); }
                     }
                 } else {
-                    const uint32_t *sr = srow + sx + rw - 1;
-                    if (!alpha) { for (int i = lo; i < hi; ++i) drow[i] = sr[-i] | 0xFF000000u; }
-                    else for (int i = lo; i < hi; ++i) {
-                        uint32_t c = sr[-i], al = c >> 24;
-                        if (al == 255) drow[i] = c;
-                        else if (al) drow[i] = blend(drow[i], c);
+                    switch (mode) {
+                        case 0: for (int i = 0; i < n; ++i, s += stepI) dr[i] = *s | 0xFF000000u; break;
+                        case 1: for (int i = 0; i < n; ++i, s += stepI) dr[i] = *s; break;
+                        case 2: for (int i = 0; i < n; ++i, s += stepI) { uint32_t c = *s; if (c >= 0xFF000000u) dr[i] = c; } break;
+                        default: for (int i = 0; i < n; ++i, s += stepI) { uint32_t c = *s, al = c >> 24; if (al == 255) dr[i] = c; else if (al) dr[i] = blendMid(dr[i], c, al); }
                     }
                 }
             }
             return;
         }
+        // Región que se sale de la imagen (raro): camino general con comprobación por píxel (igual que antes).
         for (int j = j0; j < j1; ++j) {
             uint32_t *drow = d.px + (size_t)(dy + j) * d.w + dx;
             for (int i = i0; i < i1; ++i) {
@@ -215,6 +237,44 @@ void registerMidpNatives(VM &vm) {
         }
     };
 
+    // 1.4.3: drawRGB directo desde el arreglo del juego (offset/scanlength), sin matriz temporal ni bucle Java.
+    NAT("javax/microedition/lcdui/Graphics.rgb0([IIIIIII[IIIIIIIZ)V") {
+        UNUSED; Surf d; if (!mkSurf(vm, t, a, d)) return;
+        Array *sa = (Array *)a[7].ref; if (!sa) { vm.throwNew(t, "java/lang/NullPointerException"); return; }
+        int off = a[8].i, scan = a[9].i, x = a[10].i, y = a[11].i, w = a[12].i, h = a[13].i; bool alpha = a[14].i != 0;
+        // MIDP: si algún píxel pedido cae fuera del arreglo -> ArrayIndexOutOfBounds (se comprueban la primera y la última fila)
+        int64_t first = off, last = (int64_t)off + (int64_t)(h - 1) * scan;
+        if (first < 0 || last < 0 || first + w > sa->length || last + w > sa->length) { vm.throwNew(t, "java/lang/ArrayIndexOutOfBoundsException"); return; }
+        const uint32_t *sp = (const uint32_t *)adata(sa);
+        int i0 = std::max(0, d.cx0 - x), j0 = std::max(0, d.cy0 - y), i1 = std::min(w, d.cx1 - x), j1 = std::min(h, d.cy1 - y);
+        for (int j = j0; j < j1; ++j) {
+            const uint32_t *s = sp + (int64_t)off + (int64_t)j * scan;
+            uint32_t *dr = d.px + (size_t)(y + j) * d.w + x;
+            if (!alpha) for (int i = i0; i < i1; ++i) dr[i] = s[i] | 0xFF000000u;
+            else for (int i = i0; i < i1; ++i) {
+                uint32_t c = s[i], al = c >> 24;
+                if (al == 255) dr[i] = c; else if (al) dr[i] = blend(dr[i], c);
+            }
+        }
+    };
+    NAT("javax/microedition/lcdui/Graphics.copy0([IIIIIIIIIIIII)V") {
+        UNUSED; Surf d; if (!mkSurf(vm, t, a, d)) return;
+        int xs = a[7].i, ys = a[8].i, rw = a[9].i, rh = a[10].i, xd = a[11].i, yd = a[12].i;
+        // origen recortado a la imagen; destino al clip. memmove por fila (las zonas pueden solaparse)
+        if (xs < 0) { xd -= xs; rw += xs; xs = 0; } if (ys < 0) { yd -= ys; rh += ys; ys = 0; }
+        rw = std::min(rw, d.w - xs); rh = std::min(rh, d.h - ys);
+        int i0 = std::max(0, d.cx0 - xd), j0 = std::max(0, d.cy0 - yd), i1 = std::min(rw, d.cx1 - xd), j1 = std::min(rh, d.cy1 - yd);
+        if (i0 >= i1 || j0 >= j1) return;
+        std::vector<uint32_t> tmp((size_t)(i1 - i0) * (j1 - j0));
+        for (int j = j0; j < j1; ++j) memcpy(&tmp[(size_t)(j - j0) * (i1 - i0)], d.px + (size_t)(ys + j) * d.w + xs + i0, (size_t)(i1 - i0) * 4);
+        for (int j = j0; j < j1; ++j) memcpy(d.px + (size_t)(yd + j) * d.w + xd + i0, &tmp[(size_t)(j - j0) * (i1 - i0)], (size_t)(i1 - i0) * 4);
+    };
+    NAT("javax/microedition/lcdui/Image.opaque0([II)V") {
+        UNUSED; Array *arr = (Array *)a[0].ref; if (!arr) return;
+        int n = std::min(a[1].i, arr->length); uint32_t *p = (uint32_t *)adata(arr);
+        for (int i = 0; i < n; ++i) p[i] |= 0xFF000000u;
+    };
+
     // ---------------- Display / MIDlet
     NAT("javax/microedition/lcdui/Display.width0()I") { UNUSED; retI(r, midpHost(vm)->width); };
     NAT("javax/microedition/lcdui/Display.height0()I") { UNUSED; retI(r, midpHost(vm)->height); };
@@ -234,7 +294,8 @@ void registerMidpNatives(VM &vm) {
         h->frame.resize((size_t)w * hh); h->flushCount++;
         const uint32_t *src = (const uint32_t *)adata(arr);
         uint32_t *dstp = h->frame.data(); size_t n = h->frame.size();
-        for (size_t i = 0; i < n; ++i) dstp[i] = src[i] | 0xFF000000u;
+        // 1.4.4: lo que se vuelca es siempre una imagen mutable (pantalla o búfer de GameCanvas), que en MIDP es opaca: copia directa
+        memcpy(dstp, src, n * 4);
         // Límite de FPS: un juego que dibuja sin parar (sin Thread.sleep) gastaba toda la CPU y corría muy por encima de su ritmo.
         // El hilo que vuelca se duerme hasta el siguiente instante permitido (los demás hilos Java siguen).
         int cap = h->fpsCap.load();
@@ -279,7 +340,7 @@ void registerMidpNatives(VM &vm) {
         UNUSED; MidpHost *h = midpHost(vm);
         if (!a[0].ref) { retRef(r, nullptr); return; }
         std::string n = vm.toUtf8(a[0].ref);
-        if (!n.empty() && n[0] == '/') n.erase(0, 1);
+        while (!n.empty() && n[0] == '/') n.erase(0, 1);      // "//ruta" también vale
         auto it = h->imgCache.find(n);
         if (it == h->imgCache.end()) {
             std::vector<uint8_t> data; MidpHost::DecodedImg di;

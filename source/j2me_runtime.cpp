@@ -16,6 +16,10 @@
 #include "vm/midp.h"
 #include "vm/png.h"
 #include "vm/vm.h"
+#include "vm/patches.h"
+#ifdef __WIIU__
+#include <coreinit/thread.h>
+#endif
 
 extern const uint8_t *g_cldcData;
 extern size_t g_cldcSize;
@@ -92,7 +96,7 @@ public:
     std::atomic<bool> isLoading{false};
 
     bool start(const GameInfo &g, const GameConfig &cfg) override {
-        apReset(); setFpsCap(cfg.fpsLimit);
+        apReset(); setFpsCap(cfg.fpsLimit); fpsLimitCfg = cfg.fpsLimit;
         audioEngine().closeAll();
         vm.reset(new VM());
         curGame = g;
@@ -101,7 +105,7 @@ public:
         static uint64_t sBase = 0; serialBase = (sBase += (1ull << 32)); presSerial = serialBase;
         present.assign((size_t)host.width * host.height, 0xFF000000u); presW = host.width; presH = host.height;
         pub.clear(); pubW = pubH = 0; pubSeq = pubSeen = 0; pubFlush = ~0ull;
-        done = false; paused = false; quitReq = false; threadDone = false; notifyPause = cfg.notifyPause;
+        done = false; paused = false; quitReq = false; threadDone = false; notifyPause = cfg.notifyPause; midletIdx = cfg.midletIndex;
         threaded = !getenv("J2ME_NOTHREAD");
         if (threaded) {
             // La carga pesada (leer el JAR de la SD, arrancar la VM) ocurre en el hilo de la VM: la interfaz sigue viva y muestra "Cargando...".
@@ -111,6 +115,10 @@ public:
         }
         return loadGame();
     }
+
+    int midletIdx = 0;                      // MIDlet del JAR que se ejecuta (0 = MIDlet-1)
+    int fpsLimitCfg = -1;                   // tope de fps elegido en el menú (lo usan los parches por juego)
+    GamePatches patches;                    // parches por juego que aplican a este JAR (patches.h)
 
     // Carga del juego (con `mu` tomado si corre en el hilo de la VM).
     bool loadGame() {
@@ -132,7 +140,18 @@ public:
             fclose(f);
             for (auto &kv : parseManifest(raw)) host.appProps[kv.first] = kv.second;
         }
+        // Parches por juego: solo si el manifest coincide con una versión conocida (patches.cpp)
+        {
+            std::string mfs;
+            for (const char *k : {"MIDlet-Name", "MIDlet-Vendor", "MIDlet-Version"}) { auto it = host.appProps.find(k); if (it != host.appProps.end()) mfs += std::string(k) + ": " + it->second + "\n"; }
+            if (!getenv("J2ME_NO_PATCH") && detectGamePatches(mfs, fpsLimitCfg, patches)) {
+                vm->classPatcher = [this](const std::string &cn, std::vector<uint8_t> &b) {
+                    std::string lg; if (patchClassBytes(patches, cn, b, lg) || !lg.empty()) { if (vm->output) vm->output(lg, false); }
+                };
+            }
+        }
         midlet = curGame.midletClass;
+        if (midletIdx > 0 && midletIdx < (int)curGame.midlets.size()) midlet = curGame.midlets[midletIdx].cls;   // otro MIDlet del paquete
         if (midlet.empty() && host.appProps.count("MIDlet-1")) {
             const std::string &v = host.appProps["MIDlet-1"];
             size_t b = v.rfind(',');
@@ -174,6 +193,11 @@ public:
     bool loading_() const { return isLoading; }
     static int threadEntry(void *p) {
         J2meRuntime *r = (J2meRuntime *)p;
+#ifdef __WIIU__
+        // 1.4.3: la VM se fija al núcleo 2. El hilo principal (interfaz + GX2 + subida de la textura 480x800) vive en el núcleo 1;
+        // con afinidad "cualquiera" la VM podía acabar compartiendo núcleo con él y perder la mitad de la CPU en las escenas pesadas.
+        if (!getenv("J2ME_ANYCORE") && OSSetThreadAffinity(OSGetCurrentThread(), OS_THREAD_ATTRIB_AFFINITY_CPU2)) { r->pinned = true; sleepMs(1); }
+#endif
         r->mu.lock();
         bool ok = r->loadGame();
         r->isLoading = false;
@@ -223,11 +247,12 @@ public:
                 // Cada ~25 ms de trabajo seguido se duerme 1 ms de verdad (≈4 % de coste) para que cualquier otro hilo pueda ejecutarse.
                 const int64_t nw = steadyNs() / 1000000;
                 if (busySince == 0) busySince = nw;
-                else if (nw - busySince >= 25) { sleepMs(1); busySince = 0; }
+                else if (nw - busySince >= (pinned ? 100 : 25)) { sleepMs(1); busySince = 0; }
             }
         }
     }
     int64_t busySince = 0;
+    bool pinned = false;                      // la VM tiene un núcleo propio (Wii U): basta con ceder la CPU muy de vez en cuando
 
     bool stuck() const override { return zombie; }
     void stop() override {

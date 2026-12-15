@@ -4,6 +4,10 @@ public class Light extends Node {
   public static final int AMBIENT = 128, DIRECTIONAL = 129, OMNI = 130, SPOT = 131;
   private int mode = DIRECTIONAL, color = 0xFFFFFF; private float intensity = 1, spotAngle = 45, spotExp, ac = 1, al, aq;
   public Light() {}
+  public Object3D duplicate() {
+    Light l = new Light(); l.mode = mode; l.color = color; l.intensity = intensity; l.spotAngle = spotAngle; l.spotExp = spotExp; l.ac = ac; l.al = al; l.aq = aq;
+    copyNodeTo(l); return l;
+  }
   public void setMode(int m) { if (m < AMBIENT || m > SPOT) throw new IllegalArgumentException(); mode = m; }
   public int getMode() { return mode; }
   public void setIntensity(float i) { intensity = i; }

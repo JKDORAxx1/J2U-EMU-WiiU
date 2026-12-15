@@ -73,7 +73,41 @@ class DirectGraphicsImpl implements DirectGraphics {
   public void fillTriangle(int x1, int y1, int x2, int y2, int x3, int y3, int argb) {
     fillPolygon(new int[] { x1, x2, x3 }, 0, new int[] { y1, y2, y3 }, 0, 3, argb);
   }
-  public void getPixels(int[] p, int off, int scan, int x, int y, int w, int h, int format) { throw new UnsupportedOperationException(); }
-  public void getPixels(short[] p, int off, int scan, int x, int y, int w, int h, int format) { throw new UnsupportedOperationException(); }
-  public void getPixels(byte[] p, byte[] m, int off, int scan, int x, int y, int w, int h, int format) { throw new UnsupportedOperationException(); }
+  // Lee píxeles de la superficie actual (relativos a la traslación del Graphics, igual que drawPixels).
+  private int argbAt(int[] px, int w, int h, int st0, int st1, int x, int y) {
+    int X = x + st0, Y = y + st1; if (X < 0 || Y < 0 || X >= w || Y >= h) return 0;
+    return px[Y * w + X];
+  }
+  private static int pack16(int c, int fmt) {
+    int a = c >>> 24, r = (c >> 16) & 255, gg = (c >> 8) & 255, b = c & 255;
+    switch (fmt) {
+      case TYPE_USHORT_4444_ARGB: return ((a >> 4) << 12) | ((r >> 4) << 8) | ((gg >> 4) << 4) | (b >> 4);
+      case TYPE_USHORT_444_RGB: return ((r >> 4) << 8) | ((gg >> 4) << 4) | (b >> 4);
+      case TYPE_USHORT_555_RGB: return ((r >> 3) << 10) | ((gg >> 3) << 5) | (b >> 3);
+      case TYPE_USHORT_1555_ARGB: return (a >= 128 ? 0x8000 : 0) | ((r >> 3) << 10) | ((gg >> 3) << 5) | (b >> 3);
+      default: return ((r >> 3) << 11) | ((gg >> 2) << 5) | (b >> 3);
+    }
+  }
+  public void getPixels(int[] p, int off, int scan, int x, int y, int w, int h, int format) {
+    if (p == null) throw new NullPointerException();
+    int[] px = HostBridge.pixels(g); int sw = HostBridge.width(g), sh = HostBridge.height(g); int[] st = new int[6]; HostBridge.state(g, st);
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+      int c = argbAt(px, sw, sh, st[0], st[1], x + i, y + j);
+      p[off + j * scan + i] = format == TYPE_INT_888_RGB ? (c & 0xFFFFFF) : c;
+    }
+  }
+  public void getPixels(short[] p, int off, int scan, int x, int y, int w, int h, int format) {
+    if (p == null) throw new NullPointerException();
+    int[] px = HostBridge.pixels(g); int sw = HostBridge.width(g), sh = HostBridge.height(g); int[] st = new int[6]; HostBridge.state(g, st);
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) p[off + j * scan + i] = (short) pack16(argbAt(px, sw, sh, st[0], st[1], x + i, y + j), format);
+  }
+  public void getPixels(byte[] p, byte[] m, int off, int scan, int x, int y, int w, int h, int format) {
+    if (p == null) throw new NullPointerException();
+    int[] px = HostBridge.pixels(g); int sw = HostBridge.width(g), sh = HostBridge.height(g); int[] st = new int[6]; HostBridge.state(g, st);
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+      int c = argbAt(px, sw, sh, st[0], st[1], x + i, y + j), r = (c >> 16) & 255, gg = (c >> 8) & 255, b = c & 255;
+      p[off + j * scan + i] = (byte) (format == TYPE_BYTE_332_RGB ? ((r >> 5) << 5) | ((gg >> 5) << 2) | (b >> 6) : (r * 30 + gg * 59 + b * 11) / 100);
+      if (m != null) m[off + j * scan + i] = (byte) ((c >>> 24) >= 128 ? 1 : 0);
+    }
+  }
 }

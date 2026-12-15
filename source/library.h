@@ -11,6 +11,9 @@ struct GameInfo {
     std::string vendor;
     std::string version;
     std::string midletClass;   // clase principal del MIDlet-1
+    // Todos los MIDlets del JAR (MIDlet-1, MIDlet-2...): hay paquetes con varios juegos (p. ej. Hot Pursuit + Shift). El primero es midletClass.
+    struct Midlet { std::string name, cls; };
+    std::vector<Midlet> midlets;
     std::vector<uint8_t> iconPng;  // bytes PNG del icono (vacío si no hay)
 };
 

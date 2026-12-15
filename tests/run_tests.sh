@@ -19,7 +19,7 @@ z.close()
 PY
 }
 echo "== librería Java"; (cd ../jre && ./build_jre.sh)
-SRC="../source/audio.cpp ../source/vm/media.cpp ../source/vm/vm.cpp ../source/vm/interp.cpp ../source/vm/natives.cpp ../source/vm/midp.cpp ../source/vm/m3g.cpp ../source/vm/classfile.cpp ../source/jar.cpp"
+SRC="../source/audio.cpp ../source/vm/media.cpp ../source/vm/vm.cpp ../source/vm/interp.cpp ../source/vm/natives.cpp ../source/vm/midp.cpp ../source/vm/m3g.cpp ../source/vm/classfile.cpp ../source/vm/patches.cpp ../source/jar.cpp"
 g++ -std=c++17 -O1 -g -Wall -Wextra -o vmrun vmrun.cpp $SRC -lz
 
 echo "== Test1 (comparación con la JVM real)"
@@ -55,7 +55,7 @@ cat J2MEWiiU_data/cache/game.log
 echo "Fotogramas PPM en tests/out/"
 
 echo "== Entrada: mapeo de botones"
-g++ -std=gnu++17 -O0 -g -Wall -Wextra -Wno-unused-function -Isdlstub -I../source -I../source/vm -o input_test input_test.cpp ../source/config.cpp ../source/library.cpp ../source/jar.cpp ../source/audio.cpp ../source/ftp_server.cpp ../source/axout.cpp -lz -lpthread
+g++ -std=gnu++17 -O0 -g -Wall -Wextra -Wno-unused-function -Isdlstub -I../source -I../source/vm -o input_test input_test.cpp ../source/config.cpp ../source/library.cpp ../source/jar.cpp ../source/audio.cpp ../source/ftp_server.cpp ../source/axout.cpp ../source/i18n.cpp -lz -lpthread
 J2U_TEST_JAR=t4/game.jar ./input_test | tail -3
 
 echo "== Menú en juego: pausar/reanudar no debe mandar hideNotify/showNotify al juego"
@@ -103,3 +103,12 @@ fi
 echo "== Ajustes y biblioteca: primer arranque, migración del tema, guardado sin leer la SD"
 g++ -std=gnu++17 -Wall -Wextra -DJ2ME_BASE='"/tmp/j2u_cfgtest"' -I../source -o config_test config_test.cpp ../source/config.cpp ../source/library.cpp ../source/jar.cpp -lz -lpthread
 J2U_TEST_JAR=t4/game.jar ./config_test | tail -3
+
+echo "== Idioma (Español / English)"
+g++ -std=gnu++17 -Wall -Wextra -DJ2ME_BASE='"/tmp/j2u_i18ntest"' -I../source -o i18n_test i18n_test.cpp ../source/i18n.cpp ../source/config.cpp -lpthread
+./i18n_test
+
+echo "== Compatibilidad: PNG entrelazado y JAR con varios MIDlets"
+mkdir -p compat/out && python3 compat/make_fixtures.py compat/out
+g++ -std=gnu++17 -Wall -Wextra -DJ2ME_BASE='"/tmp/j2u_compattest"' -I../source -I../source/vm -o compat_test compat_test.cpp ../source/vm/png.cpp ../source/library.cpp ../source/jar.cpp ../source/config.cpp -lz -lpthread
+./compat_test compat/out

@@ -48,6 +48,124 @@ Con SDL2 en Wii U la misma imagen se muestra en TV y GamePad. Por eso "Zoom TV" 
 se guardan por separado, pero hoy se aplica el de TV (o el de GamePad si eliges "Solo GamePad").
 Para imágenes distintas por pantalla hay que cambiar a un backend GX2/WHB propio.
 
+## Versión 1.4.7: iconos tras recargar la biblioteca y puerto del FTP
+
+- Iconos: `reloadLibrary` borraba `gIcons` antes de `scanGames`; durante el escaneo `showBusy` redibujaba la lista vieja (con `iconPng` ya liberado) y `iconFor` cacheaba `nullptr` por id, así que los juegos nuevos salían con letra hasta la segunda recarga. Ahora `gIcons` se limpia después del escaneo.
+- FTP: nuevo ajuste `ftpPort` (0 = automático 21/2121/5000) editable en `+ > Servidor FTP > Puerto`, para convivir con FTPiiU (Aroma), que ocupa el 21.
+
+## Versión 1.4.6: compatibilidad con 15 juegos más (Gameloft y otros)
+
+Probados en PC con `tests/midprun` (240x320): arrancan y se juega en todos. Lo que no funcionaba y se corrigió (arreglos generales, valen para más juegos):
+- **DJ Mix Tour**: `NoClassDefFoundError: javax/microedition/sensor/DataListener`. Nuevo paquete `javax.microedition.sensor` (JSR-256) que informa de
+  "sin sensores" (`SensorManager.findSensors` devuelve vacío): el juego sigue con el teclado.
+- **Atrapapalabra, Real Football 2006 3D**: faltaba `com.nokia.mid.sound.Sound` (+`SoundListener`). Implementado sobre MMAPI (WAV/MIDI; los tonos de timbre Nokia no suenan).
+- **H.A.W.X.**: faltaba `javax.microedition.media.control.VideoControl` (y `GUIControl`, `MIDIControl`); `getControl("VideoControl")` sigue devolviendo null.
+- **Atrapapalabra**: `DirectGraphics.getPixels` (int/short/byte) ya no lanza `UnsupportedOperationException`. Además `String.getBytes()` sin argumentos
+  usaba UTF-8: con tildes el array era más largo que el texto y el juego se salía de `charAt()`; ahora es ISO-8859-1 (1 byte por carácter, como los móviles).
+- **Real Football 2006 3D**: `Loader.load()` ahora admite imágenes PNG/JPEG/GIF sueltas (devuelve un `Image2D`, como pide JSR-184) y se añade `SkinnedMesh`
+  (tipo 16 del .m3g: se carga el esqueleto y los pesos, pero se dibuja en reposo, sin deformar). Los mensajes de `Not an M3G file` ahora indican el inicio del fichero.
+  **Pendiente**: en el partido parte de las losetas del césped no se dibujan (negro); no son triángulos descartados por culling/profundidad/plano lejano (probado) y
+  `Transform` da los valores esperados (`tests/t11`); no se encontró la causa.
+- **Esperas activas (Atrapapalabra: el 97 % de la CPU)**: un hilo que da vueltas leyendo variables sin escribir en el heap ni invocar nada durante dos turnos
+  seguidos duerme 2 ms (`VM::tick`, `Thread::lastFx`). Con la VM de la Wii U esto devuelve media CPU al juego. No afecta a los hilos que escriben o llaman a métodos.
+- Depuración: `J2ME_THROWTRACE=1` ahora también imprime la pila de las excepciones creadas desde Java (`Throwable.trace0`), y los `NoClassDefFoundError`
+  incluyen el motivo entre corchetes.
+- `tests/g`-style: `tests/midprun` usa `stb_image` para JPEG (solo pruebas).
+
+## Versión 1.4.5: parche específico de Plants vs Zombies 4.6.0 (EA, 320x480 táctil)
+
+Sistema de **parches por juego** (`source/vm/patches.cpp/.h`). Se activa solo si el manifest es exactamente `Plants vs Zombies` / `Electronic Arts Inc.` / `4.6.0`
+y, además, solo modifica una clase si encuentra en ella el patrón de bytes exacto (si no, lo omite y lo deja anotado en `cache/<juego>.log` con `[parche]`).
+`J2ME_NO_PATCH=1` desactiva todos los parches. Gancho: `VM::classPatcher` (se llama con los bytes de cada clase antes de analizarla).
+
+Dos problemas del juego, ninguno era "falta de potencia" en el sentido habitual:
+- **Giro de pantalla en Java (94 % de la CPU)**: `cc.paint()` dibuja el juego en una imagen horizontal y en CADA fotograma la gira 90° con `getRGB` por filas y un bucle
+  por píxel (153 600 píxeles = ~3 millones de bytecodes por fotograma). Ese bucle (88 bytes) se sustituye por la operación propia `0xcf` del intérprete
+  (`pvzRotate`, con la misma lógica `dst[(e-1-j) + i*e] = src[j*w + i]`, por bloques de 32x32): ~0,25 ms por fotograma en PC. La imagen resultante es idéntica.
+  Medido en PC en el jardín: 8,3 s de CPU -> 1,3 s en la misma partida; muestras de bytecode 446 000 -> 24 000.
+- **El juego se limita a sí mismo a 6 fps**: `Game.run()` espera 166 ms por tick y toda la lógica (zombis, soles, recargas, animaciones) avanza POR TICK; no usa el reloj.
+  Se cambia la constante long 166 de la clase `Game` por el periodo pedido. El tope de fps del menú manda: N fps -> tick de 1000/N ms (6 a 60 fps);
+  en Auto o sin límite se usa 43 ms (~23 fps). **La velocidad de juego sube en la misma proporción** (a 23 fps todo va ~4 veces más rápido que el original):
+  para la velocidad original poner el tope en 6 fps (el giro nativo sigue ayudando).
+- Medido en PC: 24 fps estables en el jardín y con soles/plantas, VM ocupada ~5 %.
+- `tests/stb_image.h` (dominio público) solo lo usa `tests/midprun` para decodificar el JPEG del fondo (en la Wii U lo hace SDL_image).
+
+## Versión 1.4.4: más rendimiento general (2D y 480x800)
+
+- **Accesos a campos acelerados (`vm/interp.cpp`)**: la primera vez que se ejecuta un `getstatic`/`putstatic`/`getfield`/`putfield` de 1 palabra
+  ya resuelto, se reescribe en el bytecode como 0xcb/0xcc/0xcd/0xce. La variante rápida lee la dirección del static o el slot del campo de
+  `Class::qc` sin buscar el `Field`, sin comprobar la inicialización de la clase y sin mirar si es long/double. `getstatic` era el 6-9 % de
+  las instrucciones ejecutadas en los juegos de prueba.
+- **Métodos triviales sin marco**: getters (`aload_0; getfield; ireturn`), getters static, setters (`aload_0; iload_1; putfield; return`) y
+  métodos vacíos se ejecutan dentro del `invoke`, sin `pushFrame` (`Method::trivial`, `classifyTrivial`). No se aplica a `synchronized`.
+  `J2ME_NO_QUICK=1` desactiva este punto y el anterior.
+- **Despacho repetido** (`NEXT`) también al final de los casos con bloque (`iinc`, `iastore`/`bastore`..., comparaciones, conversiones...).
+- **Dibujo de imágenes (`Graphics.blit0`)**: las imágenes inmutables se clasifican una sola vez (banderas `OF_ALPHA_*` en su `int[]`):
+  opaca -> `memcpy` por fila; alfa binaria 0/255 (lo normal en los PNG de J2ME) -> una comparación por píxel; alfa parcial -> mezcla.
+  Las mutables (siempre opacas en MIDP) se copian sin mezclar. Las 8 transformaciones (espejo/giros de `drawRegion`, muy usadas por
+  `Sprite` y `TiledLayer`) recorren el origen con punteros y pasos precalculados, sin `switch` ni comprobaciones de límites por píxel.
+  `Display.flush0` usa `memcpy` (lo que se vuelca siempre es una imagen mutable).
+- Pruebas nuevas: `tests/t9/B.java` (2000 `drawImage`/`drawRegion` aleatorios con las 8 transformaciones, imágenes opacas, binarias,
+  con alfa parcial y mutables: mismo hash que la 1.3.8) y `tests/t10/Q.java` (getters/setters/vacíos, herencia, `<clinit>`, NPE: igual que la JVM real).
+- Medido en PC (CPU total, misma partida de Avatar 480x800): 1.3.8 5,6 s -> 1.4.3 3,2 s -> 1.4.4 2,7 s. Prueba de píxeles (`t7`): 263 -> 185 -> ~157 ms.
+  `Graphics.blit0` bajó de 0,98 s a 0,58 s en el perfil de Avatar. **No probado en una Wii U.**
+
+## Versión 1.4.3: rendimiento en juegos 480x800 con muchos elementos y efectos
+
+Perfil en PC (Alien Quarantine 480x800, intro con muchas naves): el 83 % del tiempo era el **intérprete** ejecutando el código del juego
+(sprites de Gameloft escalados píxel a píxel en Java y su descompresor LZMA); el dibujo nativo solo un 8 %. Los cambios valen para todos los juegos.
+
+- **Intérprete (`vm/interp.cpp`)**: despacho por tabla de saltos de GCC (`kDisp`, etiquetas `L_xx` dentro del `switch`) y despacho repetido
+  (`NEXT`) al final de las 85 instrucciones simples. Con 32 bits (Wii U) no se pone a cero la mitad sobrante del slot al apilar un int/float/referencia (`ZHI`).
+  `-DJ2ME_NO_GOTO` vuelve al `switch` clásico. Prueba de píxeles tipo Gameloft (`tests/t7/Pix.java`): 263 ms -> ~185 ms en PC. `Test1` sigue idéntico a la JVM real (también con GC cada 1 MB).
+- **Núcleo propio para la VM (`j2me_runtime.cpp`)**: en la Wii U el hilo de la VM se fija al núcleo 2 (`OSSetThreadAffinity`); la interfaz y GX2 siguen en el
+  núcleo 1. Como ya no comparte núcleo, la pausa forzada de 1 ms pasa de cada 25 ms a cada 100 ms. `J2ME_ANYCORE=1` desactiva el anclaje.
+- **`System.gc()` / `Runtime.gc()` son una sugerencia (`VM::gcHint`)**: solo recolectan si se asignó al menos 1 MB (o 1/8 de lo vivo) desde la última vez.
+  Alien Quarantine pasó de 207 a 39 recolecciones en 15 s; Revelations de 72 a 16. Menos tirones al disparar / cambiar de escena.
+- **Dibujo**: `Graphics.drawRGB` nativo (`rgb0`, sin matriz temporal ni bucle Java por píxel), `copyArea` nativo (`copy0`), `Image.createRGBImage` sin
+  alfa con `opaque0`. `GameCanvas.flushGraphics` vuelca su búfer directamente (`Display.flushImage`): una copia de 480x800 menos por fotograma.
+  Prueba `tests/t8/G.java`: 300 casos aleatorios de `drawRGB` (clip, offset, scanlength, alfa) y `copyArea` contra una implementación de referencia.
+- Medido en PC con `tests/midprun` a 480x800 (VM ocupada en el peor tramo, 1.3.8 -> 1.4.3): Asphalt 6 65 % -> 46 %, Avatar 49 % -> 24 %,
+  Alien Quarantine 38 % -> 28 %, Asphalt Nitro 30 % -> 28 %. Los 11 JAR de prueba arrancan igual que antes (mismos errores previos: `ArrayIndexOutOfBounds` en un
+  evento de Asphalt Nitro y `InvalidRecordIDException` de Avalanche, que el juego captura). **No probado en una Wii U.**
+- Versión 1.4.3 (`kAppVersion`, `assets/meta.xml`). `data/cldc.bin` reconstruido.
+
+## Versión 1.3.8: compatibilidad con los Need for Speed de EA (Carbon, Hot Pursuit, Most Wanted, The Run, Velocity, Shift)
+
+Probados con 6 JAR reales (Carbon N5800, Hot Pursuit Bonus Edition, Pack Shift + Hot Pursuit, Most Wanted, The Run, Velocity N97). Todos llegan a carrera en PC con las
+cabeceras SDL de prueba (`tests/midprun`); **no se han probado en una Wii U**.
+
+- **`Display.loop` (jre/src/.../lcdui/Display.java)**: atiende primero el repintado y después `callSerially` (MIDP lo exige). Los juegos de EA se vuelven a encolar a sí mismos con
+  `callSerially` y, con el orden anterior, el bucle no volvía a mirar el repintado: Hot Pursuit Bonus Edition se quedaba en blanco para siempre.
+- **Rutas de recursos con varias barras iniciales** (`//hotpursuit/charmap`): `natives.cpp` y `midp.cpp` quitan todas, no solo la primera (el Pack no arrancaba).
+- **PNG entrelazados (Adam7)**: `vm/png.cpp` reescrito para decodificarlos (antes los rechazaba y, p. ej., Most Wanted reintentaba cargar `cars.png` sin fin). Comparado píxel a
+  píxel con Pillow en 497 PNG reales (16 entrelazados).
+- **M3G (3D)**: `AnimationController`, `AnimationTrack`, `KeyframeSequence` (STEP, LINEAR, SLERP; SPLINE y SQUAD se aproximan con LINEAR y SLERP), `Object3D.animate/duplicate/
+  addAnimationTrack...`, `Node.getTransformTo` y carga de nodos `World` en `Loader`. Sin esto Most Wanted y The Run morían con un `NullPointerException` al cargar los modelos.
+  Siguen sin existir `SkinnedMesh` ni `MorphingMesh`. `duplicate()` duplica nodos y comparte componentes (como pide JSR-184).
+- **Resolución por defecto** (solo la primera vez, sin ajustes guardados): resolución escrita en el nombre del archivo > tabla `kKnownRes` de `config.cpp` por clase del MIDlet
+  (Velocity, `com.ea.nfsmw2.MonkeyApp` -> 640x360 horizontal) > "n97" suelto en el nombre -> 640x360. Velocity solo se maneja con la pantalla táctil (ignora las teclas).
+- **Varios MIDlets en un JAR** (el Pack trae Hot Pursuit + Shift): `GameInfo::midlets` lee `MIDlet-1..16`; ajuste por juego `midlet=N` (`GameConfig::midletIndex`) y fila
+  "Juego del paquete (MIDlet)" en los ajustes del juego (no en los de en juego; se aplica al reiniciar). La caché de la biblioteca pasa a la versión 3 (se reescanea una vez).
+- Herramientas de prueba: `midprun` acepta `TOUCH="x,y@fotograma:1 ..."` y `MIDLET=n`; `tests/compat_test.cpp` (PNG Adam7 y MIDlets) y casos nuevos en `config_test`/`run_tests.sh`.
+- Versión 1.3.8 (`kAppVersion`, `assets/meta.xml`). `data/cldc.bin` reconstruido con `jre/build_jre.sh`. `input_test` sigue con los 7 fallos antiguos de la 1.3.5.
+- Rendimiento: Carbon deja la VM ocupada al 82-97 % en PC (30 fps); en la consola podría ir justo.
+
+## Versión 1.3.7: idioma Español / English y menú en juego translúcido
+
+- **Idioma**: menú del emulador (`+`) > **Language** (la etiqueta se llama siempre "Language", en cualquier idioma, para encontrarla aunque la interfaz esté en otro).
+  Cambia entre *Español* e *English* con izquierda/derecha o `A`; se guarda en `config/global.cfg` (`lang=0|1`) y por defecto es español.
+  - Nuevo `source/i18n.h/.cpp`: el texto del código sigue escrito en español y es la clave; `T("Jugar")` devuelve "Play" en inglés. Una frase que no esté en la tabla se muestra
+    en español (nunca sale vacía). Para añadir otro idioma: un valor en `enum Lang`, una columna en la tabla y su nombre en `languageName()`.
+  - Se traducen menús, ajustes, mapeo de botones y virtual, FTP, avisos, biblioteca, ayudas de la barra inferior y los mensajes de error que salen en pantalla.
+    Siguen en español los registros (`cache/*.log`, `boot.log`) y las respuestas del protocolo FTP.
+  - Al cambiar de idioma se vuelven a preparar los textos de todos los menús (como al arrancar), para que abrirlos después no cause tirones.
+  - El nombre "Español" lleva ñ: si en la consola se viera como un cuadrado, cambiar esa cadena en `languageName()` por "Espanol".
+- **Menú en juego translúcido**: el panel del menú en juego (y sus ajustes, mapeo de botones y mapeo virtual abiertos desde él) se dibuja con opacidad 200/255 (~78 %),
+  la fila marcada con 225. Los demás menús siguen opacos. Se ajusta con `kInGamePanelAlpha` / `kInGameTileAlpha` en `main.cpp` (más bajo = más transparente).
+- Versión 1.3.7 (`kAppVersion`, `assets/meta.xml`). Prueba nueva `tests/i18n_test.cpp`. `tests/run_tests.sh` enlaza `i18n.cpp`.
+- **No probado en una Wii U** (compilado y ejecutado en PC con las cabeceras SDL de prueba). `input_test` sigue con los 7 fallos antiguos de la 1.3.5.
+
 ## Versión 1.3.6: congelamientos (primer arranque, Guardar ajustes, Jugar) y limpieza de la interfaz
 
 **Quitado**: la *Vista pequeña* (iconos pequeños) y el tema *Nintendo Switch*. La biblioteca solo tiene la lista (se fue también el botón `Y` y la opción
@@ -108,7 +226,7 @@ un archivo por cada línea. Todas esas lecturas esperaban a que terminara la esc
   (la clave antigua `viewMode`/`gridColumns` se ignora).
 
 ## Versión y autoría
-- Menú del emulador (`+`) > **Versión del emulador** muestra la versión (constante `kAppVersion` en `source/main.cpp`; actual: 1.1.0).
+- Menú del emulador (`+`) > **Versión del emulador** muestra la versión (constante `kAppVersion` en `source/main.cpp`).
 - **Acerca de** muestra solo el autor (JK DORA/Luis Rojas) y que se hizo en colaboración con Claude AI.
 
 ## Novedades: vistas de la biblioteca y menos congelamientos
@@ -276,7 +394,7 @@ Medido con Asphalt Urban GT 3D en PC (la Wii U no se pudo medir):
 ## Mascot Capsule Micro3D v3 (nuevo en v1.3.3)
 
 Paquete `com.mascotcapsule.micro3d.v3` en `jre/src` (Graphics3D, Figure, ActionTable, Texture, Effect3D, Light, FigureLayout, AffineTrans,
-Vector3D, Util3D).
+Vector3D, Util3D). Formato y matemáticas basados en el proyecto J2ME-Loader (Apache 2.0, Yury Kharchenko), reescritos para esta VM.
 
 - Modelos MBAC v2-v5 (vértices/normales/polígonos en los formatos de bits empaquetados, polígonos con textura y de color, patrones,
   huesos) y animaciones MTRA v2-v5 (tipos de hueso 0-6, patrones dinámicos). Texturas BMP de 8 bits (índice 0 = transparente).

@@ -175,7 +175,7 @@ void registerNatives(VM &vm) {
     };
     NAT("java/lang/Class.getResource0(Ljava/lang/String;)[B") {
         UNUSED; std::string n = vm.toUtf8(a[1].ref);        // a[0] = this (Class)
-        if (!n.empty() && n[0] == '/') n.erase(0, 1);
+        while (!n.empty() && n[0] == '/') n.erase(0, 1);      // algunos juegos piden "//ruta" (doble barra): los móviles lo toleran
         std::vector<uint8_t> data;
         bool ok = vm.resourceLoader && vm.resourceLoader(n, data);
         if (getenv("J2ME_RES")) fprintf(stderr, "[res] '%s' -> %s (%zu bytes)\n", n.c_str(), ok ? "OK" : "NO ENCONTRADO", data.size());
@@ -208,7 +208,7 @@ void registerNatives(VM &vm) {
         if (!o->hash) { vm.hashCounter = (int32_t)((uint32_t)vm.hashCounter * 1103515245u + 12345u); o->hash = (vm.hashCounter & 0x7fffffff) | 1; }
         retI(r, o->hash);
     };
-    NAT("java/lang/System.gc()V") { UNUSED; vm.gcRequested = true; };
+    NAT("java/lang/System.gc()V") { UNUSED; vm.gcHint(); };
     NAT("java/lang/System.writeOut(Ljava/lang/String;Z)V") {
         UNUSED; if (vm.output) vm.output(vm.toUtf8(a[0].ref), a[1].i != 0);
     };
@@ -231,7 +231,7 @@ void registerNatives(VM &vm) {
     };
     NAT("java/lang/Runtime.freeMemory()J") { UNUSED; retL(r, vm.gcThreshold > vm.allocBytes ? (int64_t)(vm.gcThreshold - vm.allocBytes) : 0); };
     NAT("java/lang/Runtime.totalMemory()J") { UNUSED; retL(r, (int64_t)vm.gcThreshold); };
-    NAT("java/lang/Runtime.gc()V") { UNUSED; vm.gcRequested = true; };
+    NAT("java/lang/Runtime.gc()V") { UNUSED; vm.gcHint(); };
     NAT("java/lang/Runtime.exit(I)V") { UNUSED; vm.exitRequested = true; vm.exitCode = a[1].i; };
 
     // ---------------- java.lang.Math
@@ -276,6 +276,13 @@ void registerNatives(VM &vm) {
         if (ms == 0) { t.yieldReq = true; return; }
         if (ms >= 8) vm.statSleep++;
         t.state = T_SLEEPING; t.wakeAt = vm.nowMs() + ms;
+    };
+    NAT("java/lang/Throwable.trace0()Ljava/lang/String;") {
+        UNUSED; static const bool tr = getenv("J2ME_THROWTRACE") != nullptr;
+        if (!tr) { retRef(r, nullptr); return; }
+        std::string s; int n = 0;
+        for (size_t i = t.frames.size(); i-- > 0 && n < 14; ++n) s += "    at " + t.frames[i].m->owner->name + "." + t.frames[i].m->name + t.frames[i].m->desc + " pc=" + std::to_string(t.frames[i].pc) + "\n";
+        retRef(r, vm.newStringUtf8(s));
     };
     NAT("java/lang/Thread.yield()V") { UNUSED; t.yieldReq = true; };
     NAT("java/lang/Thread.interrupt0()V") {

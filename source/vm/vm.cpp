@@ -97,6 +97,7 @@ Class *VM::loadClass(const std::string &name) {
 
     std::vector<uint8_t> bytes;
     if (!readClassBytes(name, bytes)) { lastError = "clase no encontrada: " + name; return nullptr; }
+    if (classPatcher) classPatcher(name, bytes);
     std::unique_ptr<ClassFile> cf(new ClassFile());
     std::string err;
     if (!parseClassFile(bytes.data(), bytes.size(), *cf, err)) { lastError = "clase inválida " + name + ": " + err; return nullptr; }
@@ -559,6 +560,12 @@ bool VM::tick(int budget) {
         currentThread = t;
         t->yieldReq = false;
         run(t, budget);
+        // 1.4.6: espera activa = un turno completo sin escribir en el heap ni invocar nada (solo leer y comparar). Gameloft y otros la usan
+        // para esperar a otro hilo; en la consola se llevaba media CPU. Tras 2 turnos así seguidos el hilo duerme 2 ms (no pierde nada: si
+        // sale de su espera es por una escritura de otro hilo y el retraso es mínimo).
+        if (t->state == T_RUNNABLE && !t->yieldReq && t->lastFx == 0) {
+            if (++t->spin >= 2 && threads.size() > 1) { t->state = T_SLEEPING; t->wakeAt = nowMs() + 2; t->spin = 0; spinSleeps++; }
+        } else t->spin = 0;
     }
     currentThread = nullptr;
     if (gcRequested) collect();
@@ -654,7 +661,7 @@ void VM::collect() {
     }
     heap.resize(w);
     sortedHeap.clear(); sortedHeap.shrink_to_fit();
-    allocBytes = live;
+    allocBytes = live; liveAfterGc = live;
     gcThreshold = std::max<size_t>(gcThreshold, live * 2);
     gcCount++; gcMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gcT0).count();
 }

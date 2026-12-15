@@ -50,6 +50,16 @@ int main(int argc, char **argv) {
     GameConfig c;
     CHECK(!loadGameConfig("juego_240x320", c), "juego sin ajustes: no hay archivo");
     CHECK(c.screenWidth == 240 && c.screenHeight == 320, "la resolución se deduce del nombre");
+    { GameConfig v; loadGameConfig("nfs_velocity_xyz", v, "com.ea.nfsmw2.MonkeyApp");
+      CHECK(v.screenWidth == 640 && v.screenHeight == 360 && v.landscape, "juego conocido (Velocity): arranca en 640x360 horizontal");
+      GameConfig n; loadGameConfig("algun_juego_n97_by", n);
+      CHECK(n.screenWidth == 640 && n.screenHeight == 360 && n.landscape, "nombre con \"n97\": horizontal 640x360");
+      GameConfig q; loadGameConfig("juego_gran97x", q);
+      CHECK(q.screenWidth == 240 && q.screenHeight == 320, "\"n97\" dentro de otra palabra no cuenta");
+      GameConfig w; loadGameConfig("juego_n97_480x800", w, "com.ea.nfsmw2.MonkeyApp");
+      CHECK(w.screenWidth == 480 && w.screenHeight == 800, "una resolución escrita en el nombre manda sobre la tabla");
+      GameConfig o; loadGameConfig("otro_juego", o, "com.ejemplo.Otro");
+      CHECK(o.screenWidth == 240 && o.screenHeight == 320, "juego desconocido: se queda en 240x320"); }
     c.fpsLimit = 30; c.volume = 70;
     saveGameConfig("juego_240x320", c);
     waitConfigWrites();

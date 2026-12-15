@@ -55,6 +55,8 @@ public class Display {
     }
   }
   public static synchronized Graphics screenGraphics() { ensureScreen(); screenG.reset(); return screenG; }
+  // 1.4.3: GameCanvas vuelca su propio búfer sin copiarlo antes a la pantalla (una copia de pantalla completa menos por fotograma)
+  public static void flushImage(Image img) { flush0(img.data, img.w, img.h); }
   public static void flushScreen() { if (screen != null) flush0(screen.data, screen.w, screen.h); }
   private static synchronized void doPaint() {
     Displayable d = current;
@@ -62,17 +64,19 @@ public class Display {
     if (!(d instanceof Canvas)) return;
     ensureScreen(); screenG.reset();
     try { ((Canvas) d).paintHook(screenG); }
-    catch (Throwable t) { System.err.println("paint: " + t); }
+    catch (Throwable t) { System.err.println("paint: " + t); t.printStackTrace(); }
     flush0(screen.data, screen.w, screen.h);
   }
   private static void loop() {
     for (;;) {
       int[] ev = poll0();
       if (ev != null) { try { dispatch(ev); } catch (Throwable t) { System.err.println("event: " + t); } continue; }
+      // MIDP: callSerially se ejecuta DESPUES de atender los repintados pendientes. Si no, un juego que se vuelve a encolar
+      // a sí mismo con callSerially (patrón de EA/Gameloft) deja el bucle ocupado para siempre y nunca llega a pintar.
+      if (repaintPending) { doPaint(); continue; }
       Runnable r = null;
       synchronized (serial) { if (serial.size() > 0) { r = (Runnable) serial.elementAt(0); serial.removeElementAt(0); } }
       if (r != null) { try { r.run(); } catch (Throwable t) { System.err.println("callSerially: " + t); } continue; }
-      if (repaintPending) { doPaint(); continue; }
       try { Thread.sleep(2); } catch (InterruptedException e) {}
     }
   }

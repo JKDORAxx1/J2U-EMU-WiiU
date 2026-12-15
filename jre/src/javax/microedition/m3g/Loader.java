@@ -3,7 +3,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Vector;
 /** Cargador de archivos .m3g (JSR-184). Soporta Group, Mesh, Appearance, CompositingMode, PolygonMode, Material, Fog,
- *  Texture2D, Image2D, Background, Camera, Light, VertexArray, VertexBuffer, TriangleStripArray y referencias externas a imágenes. */
+ *  Texture2D, Image2D, Background, Camera, Light, VertexArray, VertexBuffer, TriangleStripArray, World, AnimationController, AnimationTrack,
+ *  KeyframeSequence y referencias externas a imágenes (no soporta SkinnedMesh ni MorphingMesh). */
 public class Loader {
   private Loader() {}
   public static Object3D[] load(String name) throws IOException {
@@ -16,12 +17,25 @@ public class Loader {
       while ((n = is.read(buf, 0, buf.length)) > 0) bo.write(buf, 0, n);
       data = bo.toByteArray();
     } finally { is.close(); }
+    Object3D[] img = asImage(data, 0);
+    if (img != null) return img;
     String base = name; int sl = base.lastIndexOf('/'); base = sl >= 0 ? base.substring(0, sl + 1) : "/";
     return new Reader(data, 0, base).run();
+  }
+  // JSR-184: Loader.load también importa imágenes PNG/JPEG sueltas (devuelve un único Image2D RGB o RGBA).
+  private static Object3D[] asImage(byte[] d, int off) throws IOException {
+    if (d.length - off < 4) return null;
+    int a = d[off] & 255, b = d[off + 1] & 255;
+    boolean png = a == 0x89 && b == 0x50, jpg = a == 0xFF && b == 0xD8, gif = a == 'G' && b == 'I';
+    if (!png && !jpg && !gif) return null;
+    javax.microedition.lcdui.Image im = javax.microedition.lcdui.Image.createImage(d, off, d.length - off);
+    return new Object3D[] { new Image2D(Image2D.RGBA, im) };
   }
   public static Object3D[] load(byte[] data, int offset) throws IOException {
     if (data == null) throw new NullPointerException();
     if (offset < 0 || offset >= data.length) throw new IndexOutOfBoundsException();
+    Object3D[] img = asImage(data, offset);
+    if (img != null) return img;
     return new Reader(data, offset, "/").run();
   }
 
@@ -39,9 +53,10 @@ public class Loader {
     String str() throws IOException { StringBuffer sb = new StringBuffer(); int c; while ((c = u8()) != 0) sb.append((char) c); return sb.toString(); }
     float[] vec3() throws IOException { return new float[] { f32(), f32(), f32() }; }
 
+    static String hex(byte[] d, int p) { StringBuffer sb = new StringBuffer(); for (int i = 0; i < 12 && p + i < d.length; i++) { if (p + i < 0) continue; sb.append(Integer.toHexString((d[p + i] & 255) | 256).substring(1)).append(' '); } return sb.toString(); }
     Object3D[] run() throws IOException {
       byte[] sig = { (byte) 0xAB, 'J', 'S', 'R', '1', '8', '4', (byte) 0xBB, 13, 10, 26, 10 };
-      for (int i = 0; i < 12; i++) if (p + i >= d.length || d[p + i] != sig[i]) throw new IOException("Not an M3G file");
+      for (int i = 0; i < 12; i++) if (p + i >= d.length || d[p + i] != sig[i]) throw new IOException("Not an M3G file (offset " + p + ", tam " + d.length + ", inicio " + hex(d, p) + ")");
       p += 12; end = d.length;
       Vector pendingFix = new Vector();
       while (p < d.length) {
@@ -84,7 +99,7 @@ public class Loader {
     }
     void obj3d(Object3D o) throws IOException {
       o.setUserID(i32());
-      int nt = i32(); for (int i = 0; i < nt; i++) i32();    // pistas de animación: se ignoran
+      int nt = i32(); for (int i = 0; i < nt; i++) { Object3D t = ref(); if (t instanceof AnimationTrack) o.addAnimationTrack((AnimationTrack) t); }
       int np = i32(); for (int i = 0; i < np; i++) { i32(); int l = i32(); p += l; }
     }
     void transformable(Transformable t) throws IOException {
@@ -137,6 +152,14 @@ public class Loader {
           VertexBuffer vb = (VertexBuffer) ref(); int n = i32(); IndexBuffer[] ib = new IndexBuffer[n]; Appearance[] ap = new Appearance[n];
           for (int i = 0; i < n; i++) { ib[i] = (IndexBuffer) ref(); ap[i] = (Appearance) ref(); }
           Mesh m = new Mesh(vb, ib, ap); copyNode(holder, m); return m; }
+        case 16: { Node holder = new Group(); node(holder);
+          VertexBuffer vb = (VertexBuffer) ref(); int n = i32(); IndexBuffer[] ib = new IndexBuffer[n]; Appearance[] ap = new Appearance[n];
+          for (int i = 0; i < n; i++) { ib[i] = (IndexBuffer) ref(); ap[i] = (Appearance) ref(); }
+          Group sk = (Group) ref(); if (sk == null) sk = new Group();
+          SkinnedMesh m = new SkinnedMesh(vb, ib, ap, sk); copyNode(holder, m);
+          int nt = i32();
+          for (int i = 0; i < nt; i++) { Node bone = (Node) ref(); int fv = i32(), cnt = i32(), w = i32(); if (bone != null && cnt > 0 && w > 0) { try { m.addTransform(bone, w, fv, cnt); } catch (RuntimeException e) {} } }
+          return m; }
         case 17: { Image2D[] im = new Image2D[1]; Texture2D t = new Texture2D(new Image2D(Image2D.RGB, 1, 1)); obj3d(t); transformable(t);
           Image2D img = (Image2D) ref(); if (img != null) t.setImage(img); t.setBlendColor(rgb()); t.setBlending(u8()); int ws = u8(), wt = u8(); t.setWrapping(ws, wt); int lf = u8(), imf = u8(); t.setFiltering(lf, imf); return t; }
         case 18: { Group h = new Group(); node(h); Image2D img = (Image2D) ref(); Appearance ap = (Appearance) ref(); boolean sc = bool(); int cx = i32(), cy = i32(), cw = i32(), ch = i32();
@@ -153,7 +176,28 @@ public class Loader {
           if (nrm != null) vb.setNormals(nrm); if (col != null) vb.setColors(col);
           int nt = i32(); for (int i = 0; i < nt; i++) { VertexArray tc = (VertexArray) ref(); float[] tb = vec3(); float ts = f32(); if (tc != null && i < 8) vb.setTexCoords(i, tc, ts, tb); }
           return vb; }
-        case 22: { World w = new World(); node(w); i32(); i32(); throw new IOException("World nodes are not supported"); }
+        case 1: { AnimationController c = new AnimationController(); obj3d(c); float sp = f32(), wt = f32(); int a = i32(), b = i32(); float rs = f32(); int rw = i32();
+          c.setWeight(wt < 0 ? 0 : wt); c.setActiveInterval(a <= b ? a : b, a <= b ? b : a); c.setPosition(rs, rw); c.setSpeed(sp, rw); return c; }
+        case 2: { Object3D tmp = new Object3D() {}; obj3d(tmp); KeyframeSequence ks = (KeyframeSequence) ref(); AnimationController ac = (AnimationController) ref(); int prop = i32();
+          if (ks == null) throw new IOException("AnimationTrack without keyframes");
+          AnimationTrack t = new AnimationTrack(ks, prop); t.setUserID(tmp.getUserID()); t.setController(ac); return t; }
+        case 19: { Object3D tmp = new Object3D() {}; obj3d(tmp); int interp = u8(), rep = u8(), enc = u8(); int dur = i32(), vf = i32(), vl = i32(), cc = i32(), kc = i32();
+          if (kc < 1 || cc < 1 || cc > 64 || kc > 65536) throw new IOException("Bad KeyframeSequence");
+          KeyframeSequence k = new KeyframeSequence(kc, cc, interp); k.setUserID(tmp.getUserID());
+          float[] bias = null, scale = null;
+          if (enc != 0) { bias = new float[cc]; scale = new float[cc]; for (int i = 0; i < cc; i++) bias[i] = f32(); for (int i = 0; i < cc; i++) scale[i] = f32(); }
+          float[] v = new float[cc];
+          for (int i = 0; i < kc; i++) {
+            int time = i32();
+            for (int j = 0; j < cc; j++) v[j] = enc == 0 ? f32() : enc == 1 ? bias[j] + scale[j] * (u8() / 255f) : bias[j] + scale[j] * (u16() / 65535f);
+            k.setKeyframe(i, time, v);
+          }
+          if (dur > 0) k.setDuration(dur);
+          k.setRepeatMode(rep == 193 ? KeyframeSequence.LOOP : KeyframeSequence.CONSTANT);
+          if (vf >= 0 && vf < kc && vl >= 0 && vl < kc) k.setValidRange(vf, vl);
+          return k; }
+        case 22: { World w = new World(); node(w); int n = i32(); for (int i = 0; i < n; i++) { Node c = (Node) ref(); if (c != null) w.addChild(c); }
+          Camera cam = (Camera) ref(); Background bg = (Background) ref(); if (cam != null) w.setActiveCamera(cam); if (bg != null) w.setBackground(bg); return w; }
         default: throw new IOException("Unsupported M3G object type " + type);
       }
     }
@@ -163,6 +207,7 @@ public class Loader {
       Transform t = new Transform(); from.getTransform(t); to.setTransform(t);
       to.setRenderingEnable(from.isRenderingEnabled()); to.setPickingEnable(from.isPickingEnabled()); to.setAlphaFactor(from.getAlphaFactor()); to.setScope(from.getScope());
       to.setUserID(from.getUserID());
+      if (from.tracks != null) { to.tracks = new Vector(); for (int i = 0; i < from.tracks.size(); i++) to.tracks.addElement(from.tracks.elementAt(i)); }
     }
     Object3D external(String uri) throws IOException {
       String n = uri.startsWith("/") ? uri : base + uri;

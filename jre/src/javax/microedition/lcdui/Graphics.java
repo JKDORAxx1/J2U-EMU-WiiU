@@ -101,7 +101,7 @@ public class Graphics {
     if (img == null) throw new NullPointerException();
     if ((anchor & HCENTER) != 0) x -= img.w / 2; else if ((anchor & RIGHT) != 0) x -= img.w;
     if ((anchor & VCENTER) != 0) y -= img.h / 2; else if ((anchor & BOTTOM) != 0) y -= img.h;
-    blit0(px, sw, sh, cx0, cy0, cx1, cy1, img.data, img.w, img.h, 0, 0, img.w, img.h, 0, x + tx, y + ty, true);
+    blit0(px, sw, sh, cx0, cy0, cx1, cy1, img.data, img.w, img.h, 0, 0, img.w, img.h, 0, x + tx, y + ty, !img.mutable);
   }
   public void drawRegion(Image img, int xs, int ys, int w, int h, int transform, int xd, int yd, int anchor) {
     if (img == null) throw new NullPointerException();
@@ -110,24 +110,22 @@ public class Graphics {
     int dw = transform >= 4 ? h : w, dh = transform >= 4 ? w : h;
     if ((anchor & HCENTER) != 0) xd -= dw / 2; else if ((anchor & RIGHT) != 0) xd -= dw;
     if ((anchor & VCENTER) != 0) yd -= dh / 2; else if ((anchor & BOTTOM) != 0) yd -= dh;
-    blit0(px, sw, sh, cx0, cy0, cx1, cy1, img.data, img.w, img.h, xs, ys, w, h, transform, xd + tx, yd + ty, true);
+    blit0(px, sw, sh, cx0, cy0, cx1, cy1, img.data, img.w, img.h, xs, ys, w, h, transform, xd + tx, yd + ty, !img.mutable);
   }
   public void drawRGB(int[] rgb, int off, int scan, int x, int y, int w, int h, boolean processAlpha) {
     if (rgb == null) throw new NullPointerException();
     if (w <= 0 || h <= 0) return;
-    int[] tmp = new int[w * h];
-    if (processAlpha) { for (int j = 0; j < h; j++) System.arraycopy(rgb, off + j * scan, tmp, j * w, w); }
-    else for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) tmp[j * w + i] = rgb[off + j * scan + i] | 0xFF000000;
-    blit0(px, sw, sh, cx0, cy0, cx1, cy1, tmp, w, h, 0, 0, w, h, 0, x + tx, y + ty, true);
+    // 1.4.3: directo en nativo (antes: matriz temporal w*h y un bucle Java por píxel en cada llamada)
+    rgb0(px, sw, sh, cx0, cy0, cx1, cy1, rgb, off, scan, x + tx, y + ty, w, h, processAlpha);
   }
   public void copyArea(int xs, int ys, int w, int h, int xd, int yd, int anchor) {
-    int[] tmp = new int[w * h];
-    blit0(tmp, w, h, 0, 0, w, h, px, sw, sh, xs + tx, ys + ty, w, h, 0, 0, 0, false);
     if ((anchor & HCENTER) != 0) xd -= w / 2; else if ((anchor & RIGHT) != 0) xd -= w;
     if ((anchor & VCENTER) != 0) yd -= h / 2; else if ((anchor & BOTTOM) != 0) yd -= h;
-    blit0(px, sw, sh, cx0, cy0, cx1, cy1, tmp, w, h, 0, 0, w, h, 0, xd + tx, yd + ty, false);
+    if (w > 0 && h > 0) copy0(px, sw, sh, cx0, cy0, cx1, cy1, xs + tx, ys + ty, w, h, xd + tx, yd + ty);
   }
   // --- nativos
+  static native void rgb0(int[] dst, int dw, int dh, int cx0, int cy0, int cx1, int cy1, int[] src, int off, int scan, int x, int y, int w, int h, boolean alpha);
+  static native void copy0(int[] px, int w, int h, int cx0, int cy0, int cx1, int cy1, int xs, int ys, int rw, int rh, int xd, int yd);
   static native void clear0(int[] px, int argb);
   static native void fillRect0(int[] px, int w, int h, int cx0, int cy0, int cx1, int cy1, int x, int y, int rw, int rh, int argb);
   static native void drawLine0(int[] px, int w, int h, int cx0, int cy0, int cx1, int cy1, int x0, int y0, int x1, int y1, int argb, int dotted);

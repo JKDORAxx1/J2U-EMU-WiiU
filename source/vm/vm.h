@@ -3,6 +3,7 @@
 // - GC mark&sweep; las pilas se escanean de forma conservadora, los campos de forma precisa
 // - Librería base (java.lang, java.util, java.io, ...) escrita en Java e incrustada (cldc.bin)
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -19,7 +20,9 @@ struct VM; struct Class; struct Object; struct Thread; struct Method;
 
 union Value { int32_t i; float f; int64_t l; double d; Object *ref; };
 
-enum { OF_MARK = 1, OF_ARRAY = 2 };
+enum { OF_MARK = 1, OF_ARRAY = 2,
+       // 1.4.4: clasificación del alfa de los píxeles de una imagen inmutable (se calcula una vez, en el primer dibujo)
+       OF_ALPHA_KNOWN = 4, OF_ALPHA_OPAQUE = 8, OF_ALPHA_BINARY = 16 };
 struct Object { Class *cls; uint32_t flags; int32_t hash; };
 // etype: 'Z','B','C','S','I','J','F','D' o 'L' (referencias, incluidas otras matrices)
 struct Array : Object { int32_t length; int32_t etype; };
@@ -48,6 +51,10 @@ struct Method {
     NativeFn native = nullptr;
     Class *icCls = nullptr;        // caché en línea de invokevirtual/invokeinterface (último receptor)
     Method *icTgt = nullptr;
+    // 1.4.4: métodos triviales que se ejecutan sin crear marco (-1 sin clasificar, 0 normal, 1 getter de campo,
+    // 2 getter static, 3 vacío, 4 setter de campo). trivIdx = índice del pool del campo.
+    int8_t trivial = -1;
+    uint16_t trivIdx = 0;
 };
 
 enum InitState { INIT_NONE, INIT_RUNNING, INIT_DONE };
@@ -74,6 +81,7 @@ struct Class {
     Class *elemClass = nullptr;                           // matrices de referencias
     std::unordered_map<Method *, Method *> vcache;
     std::vector<void *> cpCache;                          // entradas del pool ya resueltas
+    std::vector<uintptr_t> qc;                            // 1.4.4: códigos acelerados (0xcb-0xce): dirección del static o slot del campo
     bool isInterface() const { return flags & ACC_INTERFACE; }
 };
 
@@ -99,6 +107,8 @@ struct Thread {
     int monCount = 1;               // reentradas a recuperar al adquirir el monitor
     Class *waitClass = nullptr;
     bool yieldReq = false;
+    uint32_t lastFx = 1;            // 1.4.6: efectos visibles (escrituras en heap, invocaciones) del último turno; 0 = el turno fue una espera activa
+    int spin = 0;                   // turnos seguidos agotados sin efectos
     Object *exc = nullptr;          // excepción pendiente
     Object *javaObj = nullptr;      // java.lang.Thread asociado
     bool interruptReq = false;
@@ -120,6 +130,7 @@ struct VM {
     std::unordered_map<std::string, NativeFn> natives;     // "clase.nombre(desc)"
     std::function<void(const std::string &, bool isErr)> output;   // System.out / System.err
     std::function<bool(const std::string &, std::vector<uint8_t> &)> resourceLoader; // getResourceAsStream
+    std::function<void(const std::string &, std::vector<uint8_t> &)> classPatcher;   // 1.4.5: parches por juego sobre los bytes de cada clase
     std::map<std::string, std::string> props;              // System.getProperty
     void *host = nullptr;                                  // datos del anfitrión para los nativos (lcdui, ...)
     size_t gcThreshold = 24u << 20;
@@ -180,7 +191,13 @@ struct VM {
     std::vector<Class *> classList;
     std::vector<Object *> heap;
     std::vector<Object *> sortedHeap;                      // candidatos conservadores durante collect()
+    uint64_t spinSleeps = 0;                                // esperas activas frenadas (diagnóstico)
     size_t allocBytes = 0;
+    size_t liveAfterGc = 0;                                 // bytes vivos tras la última recolección
+    // System.gc()/Runtime.gc() es solo una sugerencia en Java. Los juegos de Gameloft lo llaman muchísimo (cargas, cambios de
+    // escena e incluso por fotograma); cada llamada era una recolección completa = tirones. Ahora solo se recolecta si desde la
+    // última vez se asignaron al menos 1 MB (o 1/8 de lo vivo): misma memoria libre real, sin parones inútiles.
+    void gcHint() { size_t grown = allocBytes > liveAfterGc ? allocBytes - liveAfterGc : 0; if (grown >= std::max<size_t>(1u << 20, liveAfterGc / 8)) gcRequested = true; }
     bool gcRequested = false;
     uint64_t statClock = 0, statSleep = 0;                  // lecturas de reloj y Thread.sleep(>=8 ms) del juego (detección de ritmo)
     uint64_t gcCount = 0; double gcMs = 0;                 // diagnóstico: recolecciones y tiempo total

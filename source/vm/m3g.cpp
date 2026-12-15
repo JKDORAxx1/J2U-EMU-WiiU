@@ -73,7 +73,8 @@ void drawSpan(const Ctx &c, int y, const SV &L, const SV &R) {
             dvC = (((vw + vwd * (float)n) * w1) - vC) / (float)n;
             chunk = n;
         }
-        if (z > 1.0f || z < -1.001f) continue;
+        static const bool noFar = getenv("J2ME_M3G_NOFAR") != nullptr;
+        if ((!noFar && z > 1.0f) || z < -1.001f) continue;
         float zt = z + c.zBias;
         if (drow && c.depthTest && zt > drow[i]) continue;
         int cr = clamp255((int)r), cg = clamp255((int)g), cb = clamp255((int)b), ca = clamp255((int)a);
@@ -169,7 +170,8 @@ void spanFast(const Ctx &c, int y, int i0, int i1, float z, float zd, float iw, 
         uint32_t U = (uint32_t)(int32_t)((u0 - floorf(u0)) * twf), V = (uint32_t)(int32_t)((v0 - floorf(v0)) * thf);
         uint32_t dU = (uint32_t)(int32_t)(int64_t)((u1 - u0) * twf * fn), dV = (uint32_t)(int32_t)(int64_t)((v1 - v0) * thf * fn);
         for (int k = 0; k < n; ++k, ++i, z += zd, U += dU, V += dV) {
-            if (z > 1.0f || z < -1.001f) continue;
+            static const bool noFar = getenv("J2ME_M3G_NOFAR") != nullptr;
+        if ((!noFar && z > 1.0f) || z < -1.001f) continue;
             float zt = z + zb;
             if (DTEST && zt > drow[i]) continue;
             uint32_t tx = tex[(((V >> 16) & mH) << sh) | ((U >> 16) & mW)];
@@ -271,7 +273,7 @@ void registerM3GNatives(VM &vm) {
         c.cx0 = std::max(ip[2], 0); c.cy0 = std::max(ip[3], 0); c.cx1 = std::min(ip[4], c.fw); c.cy1 = std::min(ip[5], c.fh);
         float vpX = (float)ip[6], vpY = (float)ip[7], vpW = (float)ip[8], vpH = (float)ip[9];
         int nIdx = std::min(ip[10], idx->length), posC = ip[11], tcC = ip[12], colC = ip[13], cull = ip[14];
-        c.blend = ip[15]; c.depthTest = ip[16]; c.depthWrite = ip[17]; c.colorWrite = ip[27]; c.alphaTh = ip[26];
+        c.blend = ip[15]; static const bool noDepth = getenv("J2ME_M3G_NODEPTH") != nullptr; c.depthTest = noDepth ? 0 : ip[16]; c.depthWrite = ip[17]; c.colorWrite = ip[27]; c.alphaTh = ip[26];
         c.hasTex = ip[28] && txA && tc && tcC >= 2; c.tex = c.hasTex ? (const uint32_t *)adata(txA) : nullptr;
         c.tw = ip[18]; c.th = ip[19];
         if (c.hasTex && ((int64_t)c.tw * c.th > txA->length || c.tw <= 0 || c.th <= 0)) c.hasTex = 0;
@@ -282,7 +284,7 @@ void registerM3GNatives(VM &vm) {
         c.dTest = c.depth && c.depthTest; c.dWrite = c.depth && c.depthWrite;
         c.kr = clamp255((int)((ip[23] >> 16) & 255)); c.kg = clamp255((int)((ip[23] >> 8) & 255)); c.kb = clamp255((int)(ip[23] & 255)); c.ka = (int)(((uint32_t)ip[23] >> 24) & 255);
         c.white = c.kr == 255 && c.kg == 255 && c.kb == 255 && c.ka == 255;
-        c.fast = c.hasTex && c.texFunc == 0 && c.fogMode == 0 && c.alphaTh == 0 && c.colorWrite && (c.blend == 0 || c.blend == 1) && c.wrapS && c.wrapT &&
+        static const bool noFast = getenv("J2ME_M3G_SLOW") != nullptr; c.fast = !noFast && c.hasTex && c.texFunc == 0 && c.fogMode == 0 && c.alphaTh == 0 && c.colorWrite && (c.blend == 0 || c.blend == 1) && c.wrapS && c.wrapT &&
                  c.maskW >= 0 && c.maskH >= 0 && c.tw <= 65536 && c.th <= 65536 && !(col && colC >= 3);
         c.shiftW = 0; if (c.fast) while ((1 << c.shiftW) < c.tw) ++c.shiftW;
         SpanFn spanFn = c.fast ? pickSpan(c) : nullptr;
